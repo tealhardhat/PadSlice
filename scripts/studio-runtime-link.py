@@ -98,7 +98,7 @@ def validate_base(platform):
     data = json.loads(path.read_text())
     require(data.get("qualified_link") is True and data.get("source_commit") == PIN and
             data.get("platform") == platform and data.get("architecture") == "arm64", "Qualified pinned arm64 base contract required")
-    require(data["probe_macho"]["minimum_os"] == [26, 0, 0] and data["probe_macho"]["sdk"] == [27, 0, 0], "Base OS/SDK must be 26/27")
+    require(data["probe_macho"]["minimum_os"] == [26, 0, 0] and data["probe_macho"]["sdk"][0] == 27, "Base OS/SDK must be 26/27")
     for name, expected in data["native_sources"].items():
         require(digest(name) == expected, "Native source changed after base qualification: " + name)
     for archive in data["archives"]:
@@ -171,7 +171,10 @@ def prepare(platform, output, descriptor_path=None):
     app_flags, probe_flags, removed = overlay_flags(base, modern)
     inputs = package_inputs(descriptor_path)
     audit = audit_module()
-    modern_audit = audit._audit_archive(modern, audit.PLATFORMS[platform], (26, 0, 0), (27, 0, 0))
+    selected_sdk = Path(subprocess.check_output(["xcrun", "--sdk", "iphonesimulator" if platform == "simulator" else "iphoneos", "--show-sdk-path"], text=True).strip())
+    selected_sdk_version = audit.version(audit.read_json(selected_sdk / "SDKSettings.json")["Version"])
+    require(selected_sdk_version[0] == 27, "Selected SDK must be iOS 27.x")
+    modern_audit = audit._audit_archive(modern, audit.PLATFORMS[platform], (26, 0, 0), selected_sdk_version)
     require(modern_audit["members"] == record["preserved_object_members"], "Modern combined archive member count changed")
     require(modern_audit["minimum_os_values"] == [[26, 0, 0]], "Modern archive deployment mismatch")
     output = Path(output).resolve()
@@ -188,7 +191,7 @@ def prepare(platform, output, descriptor_path=None):
     require(result.returncode == 0, "Runtime executable link failed: " + str(output / "link.log"))
     with executable.open("rb") as stream:
         macho = audit._stream_macho(stream, 0, executable.stat().st_size, executable.name, audit.PLATFORMS[platform], audit.MH_EXECUTE, (26, 0, 0))
-    require(macho["minimum_os"] == [26, 0, 0] and macho["sdk"] == [27, 0, 0], "Runtime probe OS/SDK mismatch")
+    require(macho["minimum_os"] == [26, 0, 0] and macho["sdk"][0] == 27, "Runtime probe OS/SDK mismatch")
     for name in macho["dylibs"]:
         audit._load_install_name(name, sdk, platform)
     require(inputs == package_inputs(descriptor_path), "Runtime package inputs changed during qualification")
@@ -249,7 +252,7 @@ def validate_overlay(contract, platform, require_enabled=True):
     require(data["modern_archive"]["members"] == record["preserved_object_members"] and
             data["modern_archive"]["minimum_os_values"] == [[26, 0, 0]] and
             data["probe_macho"]["minimum_os"] == [26, 0, 0] and
-            data["probe_macho"]["sdk"] == [27, 0, 0], "Runtime qualification metadata changed")
+            data["probe_macho"]["sdk"][0] == 27, "Runtime qualification metadata changed")
     current_inputs = package_inputs(descriptor_path)
     current_inputs.pop(str(descriptor_path))
     require(current_inputs == data["package_inputs"], "Local package sources/resources/artifacts changed; requalify runtime overlay")
@@ -315,7 +318,7 @@ def require_single_app_image(app):
 def validate_app_image(macho, app, sdk):
     """The current runtime graph is static in the main executable, with SDK loads only."""
     require_single_app_image(app)
-    require(macho["minimum_os"] == [26, 0, 0] and macho["sdk"] == [27, 0, 0], "App OS/SDK mismatch")
+    require(macho["minimum_os"] == [26, 0, 0] and macho["sdk"][0] == 27, "App OS/SDK mismatch")
     stubs = {}
     for name in macho["dylibs"]:
         require(".." not in Path(name).parts and
