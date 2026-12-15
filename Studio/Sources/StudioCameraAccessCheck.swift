@@ -116,6 +116,8 @@ enum StudioCameraAccessCheck {
     /// accepted only as RTSPS on this printer's address, port 322, with no
     /// user info (lan-camera.md §3.1).
     static func cameraURL(_ snapshot: StudioPrinterSnapshot?, host: String) -> String? {
+        // LOCAL: P1P/P1S have no RTSP camera; their JPEG stream has a fixed address.
+        if StudioP1Camera.isP1Series(snapshot) { return StudioP1Camera.url(host: host) }
         guard let url = snapshot?.reportTree["ipcam"]?.object?["rtsp_url"]?.text, valid(url, host: host) else { return nil }
         return url
     }
@@ -136,6 +138,7 @@ enum StudioCameraAccessCheck {
     }
 
     static func valid(_ url: String, host: String) -> Bool {
+        if StudioP1Camera.isCameraURL(url) { return StudioP1Camera.valid(url, host: host) }  // LOCAL
         guard url.utf8.count <= 512, url.utf8.allSatisfy({ (33...126).contains($0) }),
               url.hasPrefix("rtsps://\(host)/") || url.hasPrefix("rtsps://\(host):322/"),
               let parts = URLComponents(string: url), parts.scheme == "rtsps", parts.host == host,
@@ -168,6 +171,7 @@ enum StudioCameraAccessCheck {
     }
 
     static func liveViewIsDisabled(_ snapshot: StudioPrinterSnapshot?) -> Bool {
+        !StudioP1Camera.isP1Series(snapshot) &&  // LOCAL: P1 reports no RTSP address either way
         snapshot?.reportTree["ipcam"]?.object?["rtsp_url"]?.text == "disable"
     }
 
@@ -176,6 +180,9 @@ enum StudioCameraAccessCheck {
     static func run(host: String, serial: String, accessCode: String, chain: [Data], url: String,
                     allowAlternatePath: Bool = false) async -> StudioCameraAccessResult {
         if url == "disable" { return .init(outcome: .disabled) }
+        if StudioP1Camera.isCameraURL(url) {  // LOCAL
+            return await StudioP1Camera.check(host: host, serial: serial, accessCode: accessCode, chain: chain, url: url)
+        }
         guard valid(url, host: host) else { return .init(outcome: .failed("The printer doesn't report a usable camera address.")) }
         let anchors: [SecCertificate]
         do { anchors = try StudioPrinterTrust.bundledAnchors() } catch {
@@ -274,7 +281,8 @@ final class StudioCameraTLSSession: StudioCameraCheckSession, @unchecked Sendabl
 
     /// `proxy`: away from home, the paired relay's local CONNECT listener. The
     /// camera's own TLS and printer-certificate check are unchanged inside it.
-    init(host: String, serial: String, intermediates: [Data], anchors: [SecCertificate], proxy: ProxyConfiguration? = nil) {
+    init(host: String, serial: String, intermediates: [Data], anchors: [SecCertificate], proxy: ProxyConfiguration? = nil,
+         port: UInt16 = 322) {  // LOCAL: port 6000 for the P1-series camera (StudioP1Camera)
         let tls = NWProtocolTLS.Options()
         let security = tls.securityProtocolOptions
         sec_protocol_options_set_min_tls_protocol_version(security, .TLSv12)
@@ -309,7 +317,7 @@ final class StudioCameraTLSSession: StudioCameraCheckSession, @unchecked Sendabl
             privacy.proxyConfigurations = [proxy]
             parameters.setPrivacyContext(privacy)
         }
-        connection = NWConnection(host: NWEndpoint.Host(host), port: 322, using: parameters)
+        connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port) ?? 322, using: parameters)
         trustFailure = failure
     }
 

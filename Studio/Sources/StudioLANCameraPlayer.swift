@@ -575,6 +575,9 @@ final class StudioCameraFrameSink: @unchecked Sendable {
     private var terminalMessage: String?
     private var recoverySince: TimeInterval?
     private var firstPictureBudget = StudioLANCameraPlayer.firstPictureSeconds
+    /// LOCAL: no picture for this long ends playback. The P1-series JPEG camera
+    /// can be much slower than an RTSP stream.
+    private var stallSeconds: TimeInterval = 3
     private static let log = Logger(subsystem: "org.polyform.Studio", category: "camera-playback")
     /// The player itself starts only from `start`. Backgrounding, leaving Device,
     /// a refusal, or a failure consumes that intent; the player never retries
@@ -643,6 +646,8 @@ final class StudioCameraFrameSink: @unchecked Sendable {
         diagnostics = Diagnostics(); startedAt = uptime(); lastArrivalAt = nil; notReadySince = nil
         recovery = nil; recoverySince = nil; slowConnection = false
         firstPictureBudget = remote ? Self.remoteFirstPictureSeconds : Self.firstPictureSeconds
+        stallSeconds = StudioP1Camera.isCameraURL(url) ? 15 : 3
+        if StudioP1Camera.isCameraURL(url) { firstPictureBudget = max(firstPictureBudget, 20) }
         Self.log.info("Direct camera Play requested")
         terminalPhase = .unavailable; terminalMessage = nil
         let request = Request(host: host, serial: serial, accessCode: accessCode, chain: chain, url: url, remote: remote)
@@ -747,7 +752,7 @@ final class StudioCameraFrameSink: @unchecked Sendable {
         }
         guard diagnostics.firstFrameReadyAfterSeconds != nil else { return }
         if state.firstFrameReady { notReadySince = nil } else if notReadySince == nil { notReadySince = now }
-        if notReadySince.map({ now - $0 >= Self.notReadyGrace }) == true || lastArrivalAt.map({ now - $0 >= 3 }) == true {
+        if notReadySince.map({ now - $0 >= Self.notReadyGrace }) == true || lastArrivalAt.map({ now - $0 >= stallSeconds }) == true {
             endPlayback(message: "The camera stopped sending pictures.")
         }
     }
@@ -945,6 +950,10 @@ enum StudioLANCameraStream {
     static func run(host: String, serial: String, accessCode: String, chain: [Data], url: String, remote: Bool = false,
                     sink: StudioCameraFrameSink,
                     events: @escaping StudioLANCameraPlayer.StreamEvents = { _ in }) async -> String {
+        if StudioP1Camera.isCameraURL(url) {  // LOCAL: P1-series JPEG camera
+            return await StudioP1Camera.run(host: host, serial: serial, accessCode: accessCode, chain: chain, url: url,
+                                            remote: remote, sink: sink, events: events)
+        }
         guard StudioCameraAccessCheck.valid(url, host: host) else { return "The printer doesn't report a usable camera address." }
         guard let anchors = try? StudioPrinterTrust.bundledAnchors() else { return "The printer certificate bundle is missing." }
         // Away from home the camera uses the same paired route as the printer
