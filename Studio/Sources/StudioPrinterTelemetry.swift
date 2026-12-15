@@ -179,6 +179,8 @@ struct StudioPrinterJobReport: Equatable, Sendable {
     // Only a fresh local print may use this normalized ID. Other commands
     // retain their existing, stricter text-only task identity policy.
     var localSubtaskID: String? = nil
+    /// LOCAL: a P1-series LAN print with no job_id and task_id "0", identified by file and state only.
+    var unnumberedLANPrint = false
     static func localID(_ value: PrinterJSON?) -> String? {
         guard let raw = value?.integerTokenText, let n = Int32(raw), n > 0, String(n) == raw else { return nil }
         return raw
@@ -192,6 +194,7 @@ struct StudioPrinterJobReport: Equatable, Sendable {
     func forStop(_ raw: [String: PrinterJSON]) -> Self? {
         guard raw["command"]?.text == "push_status", raw["result"] == nil else { return nil }
         var fields = presentFields, normalized = values
+        var unnumberedTask = false   // LOCAL
         if fields.contains(.jobID) {
             guard let text = raw["job_id"]?.integerTokenText, let id = Int64(text),
                   id >= 0, String(id) == text, self[.jobID] == text else { return nil }
@@ -207,7 +210,14 @@ struct StudioPrinterJobReport: Equatable, Sendable {
         if fields.contains(.taskID) {
             guard let text = raw["task_id"]?.integerTokenText else { return nil }
             if text == "0" {
-                guard fields.contains(.jobID) else { return nil }
+                if !fields.contains(.jobID) {
+                    // LOCAL: P1-series LAN prints report no job_id and task_id "0". Accept only
+                    // that exact shape, with a file name and state in the same message.
+                    guard raw["job_id"] == nil, let file = raw["gcode_file"]?.text, !file.isEmpty,
+                          let state = raw["gcode_state"]?.text, !state.isEmpty,
+                          self[.gcodeFile] == file, self[.state] == state else { return nil }
+                    unnumberedTask = true
+                }
                 fields.remove(.taskID)
                 normalized[.taskID] = nil
             } else if let id = Int64(text) {
@@ -223,7 +233,9 @@ struct StudioPrinterJobReport: Equatable, Sendable {
         // A partial zero must never erase a conflicting earlier positive ID
         // and leave that earlier confirmation valid. Require a new binding.
         if fields != presentFields && (self[.gcodeFile] == nil || self[.state] == nil) { return nil }
-        return .init(messageKind: messageKind, presentFields: fields, values: normalized)
+        var checked = Self(messageKind: messageKind, presentFields: fields, values: normalized)
+        checked.unnumberedLANPrint = unnumberedTask
+        return checked
     }
 }
 
@@ -238,6 +250,8 @@ struct StudioPrinterTaskIdentity: Equatable, Sendable {
     let state: String
     let receivedAt: Date
     let receivedUptime: TimeInterval
+    /// LOCAL: when the full identity was established; renewals never move it.
+    var establishedUptime: TimeInterval? = nil
 
     var fingerprint: String {
         var hash = SHA256()
@@ -275,10 +289,10 @@ struct StudioPrinterTaskTracker {
             guard let value = report[field], Self.valid(value, field: field) else { task = nil; return }
         }
         let job = report[.jobID], opaqueTask = report[.taskID]
-        if let filename = report[.gcodeFile], let state = report[.state], job != nil || opaqueTask != nil {
+        if let filename = report[.gcodeFile], let state = report[.state], job != nil || opaqueTask != nil || report.unnumberedLANPrint {
             task = .init(transportSessionID: session, printerSerialSHA256: serialSHA256,
                          jobID: job, taskID: opaqueTask, filename: filename, state: state,
-                         receivedAt: receivedAt, receivedUptime: receivedUptime)
+                         receivedAt: receivedAt, receivedUptime: receivedUptime, establishedUptime: receivedUptime)
             return
         }
         // Never merge identity/state from separate messages. Explicit changes,
@@ -288,6 +302,22 @@ struct StudioPrinterTaskTracker {
         if (job != nil && job != old.jobID) || (opaqueTask != nil && opaqueTask != old.taskID)
             || (report[.gcodeFile] != nil && report[.gcodeFile] != old.filename)
             || (report[.state] != nil && report[.state] != old.state) { task = nil }
+    }
+    /// LOCAL: P1-series printers send only delta reports between rate-limited full reports,
+    /// so an identity from a full report expired 15 s later and Stop stayed disabled. A delta
+    /// from the same session with no job fields, while the printer still reports the same
+    /// state, keeps the identity alive, for at most `maxAge` since the full report.
+    /// Any identity or state change in a report still retires it in `consume`.
+    @discardableResult
+    mutating func renew(session: UUID, serialSHA256: String, state: String,
+                        receivedAt: Date, receivedUptime: TimeInterval, maxAge: TimeInterval) -> Bool {
+        guard let old = task, old.transportSessionID == session, old.printerSerialSHA256 == serialSHA256,
+              old.state == state, receivedAt >= old.receivedAt, receivedUptime >= old.receivedUptime,
+              let established = old.establishedUptime, receivedUptime - established < maxAge else { return false }
+        task = .init(transportSessionID: old.transportSessionID, printerSerialSHA256: old.printerSerialSHA256,
+                     jobID: old.jobID, taskID: old.taskID, filename: old.filename, state: old.state,
+                     receivedAt: receivedAt, receivedUptime: receivedUptime, establishedUptime: established)
+        return true
     }
     private static func valid(_ value: String, field: StudioPrinterJobReport.Field) -> Bool {
         guard !value.isEmpty, !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),

@@ -1358,9 +1358,25 @@ import PrinterFileTransfer
               stopReceipt.map({ receipt.arrived(after: $0) }) ?? true else { retireStop(); return }
         stopReceipt = receipt
         let hadBinding = stopBinding != nil
-        if let old = stopTracker.task, !old.isFresh(at: date(), uptime: uptime()) { retireStop() }
+        // LOCAL: keep a full-report identity alive across P1-series delta reports (see renew).
+        if job == nil, raw["msg"]?.integer == 1, let state = control.state, let old = stopTracker.task, old.isFresh(at: date(), uptime: uptime()) {
+            let renewed = stopTracker.renew(session: generation, serialSHA256: serialSHA256(endpoint.serial), state: state,
+                                            receivedAt: receipt.receivedAt, receivedUptime: receipt.receivedUptime, maxAge: 330)
+            StudioDiag.log("stop.renew." + endpoint.displayName, renewed ? "renewed" : "not renewed (state \(state) vs \(old.state))")
+        }
+        if let old = stopTracker.task, !old.isFresh(at: date(), uptime: uptime()) {
+            StudioDiag.log("stop.retire." + endpoint.displayName, "identity expired")
+            retireStop()
+        }
         if let job {
-            guard let checked = job.forStop(raw) else { retireStop(); return }
+            guard let checked = job.forStop(raw) else {
+                StudioDiag.log("stop.retire." + endpoint.displayName, "job fields rejected: msg=\(raw["msg"]?.integer.map(String.init) ?? "nil") " +
+                    ["job_id", "task_id", "subtask_id", "gcode_file", "gcode_state"].map { k in
+                        let v = raw[k]; let s = v?.integerTokenText ?? v?.text
+                        return k + "=" + (v == nil ? "absent" : s.map { $0.isEmpty ? "empty" : (k == "gcode_file" ? "set" : $0) } ?? "other")
+                    }.joined(separator: " "))
+                retireStop(); return
+            }
             stopTracker.consume(checked, session: generation, serialSHA256: serialSHA256(endpoint.serial),
                                 receivedAt: receipt.receivedAt, receivedUptime: receipt.receivedUptime)
         } else if raw["msg"]?.integer != 1 {
@@ -1368,6 +1384,7 @@ import PrinterFileTransfer
         }
         guard let task = stopTracker.task, task.isFresh(at: date(), uptime: uptime()),
               task.state == control.state else {
+            StudioDiag.log("stop.retire." + endpoint.displayName, "no fresh identity (task=\(stopTracker.task != nil) state=\(control.state ?? "nil") msg=\(raw["msg"]?.integer.map(String.init) ?? "nil") job=\(job != nil))")
             retireStop()
             if hadBinding { recheckStopIdentity() }
             return
@@ -1388,7 +1405,10 @@ import PrinterFileTransfer
             retireStopAttempt()
         }
         guard StudioPrintControlRules.gate(.stop, control) == .confirm else { retireStop(); return }
-        if stopBinding?.fingerprint != task.fingerprint || stopBinding?.state != task.state { bindStop(task) }
+        if stopBinding?.fingerprint != task.fingerprint || stopBinding?.state != task.state {
+            StudioDiag.log("stop.bind." + endpoint.displayName, "bound state=\(task.state) job=\(task.jobID != nil) task=\(task.taskID != nil)")
+            bindStop(task)
+        }
     }
 
     func stopConfirmedPrint(_ fields: [String: Any], expected: StopTarget, timeout: TimeInterval = 10) async throws -> [String: Any] {
