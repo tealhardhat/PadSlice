@@ -630,6 +630,8 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
     static let a1FamilyModels = [a1MiniModel, a1Model]
     private static let a1FamilyCodes = [a1MiniCode, a1Code]
     private static let p1sCode = "C12"
+    private static let p2sCode = "N7"            // LOCAL FIX: StudioDevicePresentation maps N7 to "Bambu Lab P2S".
+    private static let p2sModel = "Bambu Lab P2S"
     private enum VersionModel: Equatable, Sendable {
         case confirmedForSync(String)
         case ambiguous
@@ -852,13 +854,29 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
         StudioDiag.log("version", "product=\(product ?? "nil") otaCount=\(ota.count) esp32Count=\(hardware.count) " +
             "esp32hw=\(hardware.first?["hw_ver"]?.text ?? "nil") projects=\(projects) uniqueModules=\(uniqueModules) " +
             "confirmedP1S=\(confirmedP1S) confirmedA1=\(confirmedA1) confirmedMini=\(confirmedMini)")
+        // LOCAL FIX (branch diag-ams-matching): a P2S in LAN mode, and P1S firmware that sends
+        // the same shape, omit printer_type from push_status and answer get_version with a single
+        // OTA module naming the product, without an esp32 board module or project names. Accept
+        // that reply for these two models only when nothing in it names a different product or
+        // project. The upstream strict P1S rule above still applies first.
+        let otherProducts = Set(hardware.compactMap { $0["product_name"]?.nonemptyText })
+        func singleOTAReply(product name: String, code: String) -> Bool {
+            ota.count == 1 && product == name && projects.allSatisfy { $0 == code } &&
+                rawProjects.count == projects.count && otherProducts.isSubset(of: [name]) &&
+                (info["result"] == nil || info["result"]?.text == "success")
+        }
+        let confirmedP1SSingleOTA = singleOTAReply(product: "Bambu Lab P1S", code: Self.p1sCode)
+        let confirmedP2S = singleOTAReply(product: Self.p2sModel, code: Self.p2sCode)
+        StudioDiag.log("version.localRule", "p1sSingleOTA=\(confirmedP1SSingleOTA) p2s=\(confirmedP2S)")
         let previousCode = modelCode
         let previousConflict = modelConflict
         if let product { versionProduct = product }
         if confirmedMini || confirmedA1 {
             versionModel = .confirmedForSync(confirmedMini ? Self.a1MiniCode : Self.a1Code)
-        } else if confirmedP1S {
+        } else if confirmedP1S || confirmedP1SSingleOTA {
             versionModel = .confirmedForSync(Self.p1sCode)
+        } else if confirmedP2S {
+            versionModel = .confirmedForSync(Self.p2sCode)
         } else if verifiedVersionCode != nil || versionModel == .ambiguous || familyProject ||
                     ota.contains(where: { $0["product_name"]?.nonemptyText == Self.a1MiniModel }) {
             versionModel = .ambiguous
