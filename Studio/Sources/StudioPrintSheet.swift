@@ -632,6 +632,14 @@ struct StudioPrintSheet: View {
     }
 
     private var rackPrinter: StudioRackPrinter? { StudioRackPrinter(model: preparedPrinterModel) }
+    /// LOCAL: P1P/P1S have no flow dynamics calibration. Bambu Studio hides the
+    /// option for the whole P1 series (DeviceManager.cpp: is_support_pa_calibration
+    /// is false for series_p1p; SelectMachine.cpp shows flow_cali only when it is true).
+    private var p1SeriesPrinter: Bool {
+        ["C11", "C12"].contains(preparedPrinterModel ?? "") || StudioP1Camera.isP1Series(device.snapshot)
+    }
+    /// LOCAL: printers that get no flow dynamics calibration choice; the job sends Off.
+    private var offersFlowCalibration: Bool { rackPrinter != .h3c && !p1SeriesPrinter }
     private var isRackPrint: Bool { rackPrinter != nil }
 
     private func compatibleRackFeed(for slot: StudioBridgePrintSlot, filament: StudioBridgePrintFilament,
@@ -1845,7 +1853,7 @@ struct StudioPrintSheet: View {
             VStack(alignment: .leading, spacing: 0) {
                 optionRow("Bed leveling", "Probe the plate before printing.", value: $bedLeveling,
                           identifier: "print.sheet.option.bedLeveling")
-                if rackPrinter != .h3c {
+                if offersFlowCalibration {
                     divider
                     optionRow("Flow dynamics calibration", "The printer tunes how these filaments flow before it starts.",
                               value: $flowCalibration, identifier: "print.sheet.option.flowCalibration")
@@ -2999,7 +3007,7 @@ struct StudioPrintSheet: View {
         let request = StudioLANPrinter.Request(package: package, taskName: name.isEmpty ? "Studio print" : name, plateIndex: plateNumber,
             amsMapping: arrays.v0, amsMapping2: arrays.v1, nozzleMapping: submittedMapping,
             useAMS: submittedFilaments.contains { $0.slot.map { !$0.isExternal } ?? false },
-            bedLeveling: bedLeveling.rawValue, flowCalibration: rackPrinter == .h3c ? Option.off.rawValue : flowCalibration.rawValue,
+            bedLeveling: bedLeveling.rawValue, flowCalibration: offersFlowCalibration ? flowCalibration.rawValue : Option.off.rawValue,
             nozzleOffsetCalibration: twoNozzles ? nozzleOffset.rawValue : 0, timelapse: timelapse,
             printerSerialSHA256: expectedPrinterSerialSHA256, printerModel: preparedPrinterModel, rackPrintReview: submittedRack, feedEvidence: submittedFeeds)
         let paired = controller
