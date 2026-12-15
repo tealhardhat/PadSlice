@@ -1328,9 +1328,9 @@ import PrinterFileTransfer
         stopAttempt = nil
     }
 
-    private func retireStop() {
+    private func retireStop(keepingLANPrintStart: Bool = false) {
         retireStopAttempt()
-        stopTracker.reset()
+        stopTracker.reset(keepingLANPrintStart: keepingLANPrintStart)
         if stopBinding != nil { stopBinding = nil }
     }
 
@@ -1369,23 +1369,31 @@ import PrinterFileTransfer
             retireStop()
         }
         if let job {
+            let jobFields = "msg=\(raw["msg"]?.integer.map(String.init) ?? "nil") " +
+                ["job_id", "task_id", "subtask_id", "gcode_file", "gcode_state", "subtask_name", "project_id", "profile_id"].map { k in
+                    let v = raw[k]; let s = v?.integerTokenText ?? v?.text
+                    return k + "=" + (v == nil ? "absent" : s.map { $0.isEmpty ? "empty" : (k == "gcode_file" || k == "subtask_name" ? "set" : $0) } ?? "other")
+                }.joined(separator: " ")
             guard let checked = job.forStop(raw) else {
-                StudioDiag.log("stop.retire." + endpoint.displayName, "job fields rejected: msg=\(raw["msg"]?.integer.map(String.init) ?? "nil") " +
-                    ["job_id", "task_id", "subtask_id", "gcode_file", "gcode_state"].map { k in
-                        let v = raw[k]; let s = v?.integerTokenText ?? v?.text
-                        return k + "=" + (v == nil ? "absent" : s.map { $0.isEmpty ? "empty" : (k == "gcode_file" ? "set" : $0) } ?? "other")
-                    }.joined(separator: " "))
+                StudioDiag.log("stop.retire." + endpoint.displayName, "job fields rejected: " + jobFields)
                 retireStop(); return
             }
+            let hadTask = stopTracker.task != nil
+            // LOCAL: P1P/P1S report no job or task numbers in LAN mode (see lanPrintStart).
+            let unnumbered = !connectionUsesRemoteAccess && ["C11", "C12"].contains(observedPrinterSyncInventory?.modelCode ?? "")
             stopTracker.consume(checked, session: generation, serialSHA256: serialSHA256(endpoint.serial),
-                                receivedAt: receipt.receivedAt, receivedUptime: receipt.receivedUptime)
+                                receivedAt: receipt.receivedAt, receivedUptime: receipt.receivedUptime,
+                                unnumberedLANPrinter: unnumbered)
+            StudioDiag.log("stop.consume." + endpoint.displayName,
+                           "\(jobFields) -> task \(hadTask ? "had" : "none") -> \(stopTracker.task != nil ? "has" : "none")" +
+                           " start=\(stopTracker.lanPrintStart != nil) unnumbered=\(unnumbered)")
         } else if raw["msg"]?.integer != 1 {
             retireStop(); return // Even a full report with no job fields retires authority.
         }
         guard let task = stopTracker.task, task.isFresh(at: date(), uptime: uptime()),
               task.state == control.state else {
             StudioDiag.log("stop.retire." + endpoint.displayName, "no fresh identity (task=\(stopTracker.task != nil) state=\(control.state ?? "nil") msg=\(raw["msg"]?.integer.map(String.init) ?? "nil") job=\(job != nil))")
-            retireStop()
+            retireStop(keepingLANPrintStart: true)
             if hadBinding { recheckStopIdentity() }
             return
         }
@@ -1404,7 +1412,7 @@ import PrinterFileTransfer
             }
             retireStopAttempt()
         }
-        guard StudioPrintControlRules.gate(.stop, control) == .confirm else { retireStop(); return }
+        guard StudioPrintControlRules.gate(.stop, control) == .confirm else { retireStop(keepingLANPrintStart: true); return }
         if stopBinding?.fingerprint != task.fingerprint || stopBinding?.state != task.state {
             StudioDiag.log("stop.bind." + endpoint.displayName, "bound state=\(task.state) job=\(task.jobID != nil) task=\(task.taskID != nil)")
             bindStop(task)

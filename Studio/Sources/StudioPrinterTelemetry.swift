@@ -270,10 +270,24 @@ struct StudioPrinterTaskIdentity: Equatable, Sendable {
 
 struct StudioPrinterTaskTracker {
     private(set) var task: StudioPrinterTaskIdentity?
-    mutating func reset() { task = nil }
+    /// LOCAL: a P1-series print start. These printers report the file name in one delta and
+    /// each later state change in its own delta, with no job or task number, so no single
+    /// message identifies the running print until the next rate-limited full report.
+    struct LANPrintStart: Equatable, Sendable {
+        let session: UUID
+        let serialSHA256: String
+        let filename: String
+    }
+    private(set) var lanPrintStart: LANPrintStart?
+    /// `keepingLANPrintStart`: only when Stop is merely unavailable in the current state
+    /// (idle, preparing), so the start sequence can still reach RUNNING.
+    mutating func reset(keepingLANPrintStart: Bool = false) {
+        task = nil
+        if !keepingLANPrintStart { lanPrintStart = nil }
+    }
 
     mutating func consume(_ report: StudioPrinterJobReport?, session: UUID, serialSHA256: String,
-                          receivedAt: Date, receivedUptime: TimeInterval) {
+                          receivedAt: Date, receivedUptime: TimeInterval, unnumberedLANPrinter: Bool = false) {
         guard receivedAt.timeIntervalSince1970.isFinite, receivedUptime.isFinite, receivedUptime >= 0,
               serialSHA256.count == 64, serialSHA256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             task = nil; return
@@ -286,7 +300,30 @@ struct StudioPrinterTaskTracker {
         typealias Field = StudioPrinterJobReport.Field
         let identityFields: Set<Field> = [.jobID, .taskID, .gcodeFile, .state]
         for field in report.presentFields.intersection(identityFields) {
-            guard let value = report[field], Self.valid(value, field: field) else { task = nil; return }
+            guard let value = report[field], Self.valid(value, field: field) else { task = nil; lanPrintStart = nil; return }
+        }
+        // LOCAL: follow a P1-series print start across deltas of one session. The file name
+        // comes from a delta with no job/task/project/profile/subtask fields; every later
+        // delta with no such fields and a state names that file in that state. A full report,
+        // any numbered field, an unusable file name, another session or printer, or a
+        // finished/failed state ends the sequence.
+        if unnumberedLANPrinter {
+            let numbered: Set<StudioPrinterJobReport.Field> = [.jobID, .taskID, .projectID, .profileID, .subtaskID]
+            if let start = lanPrintStart, start.session != session || start.serialSHA256 != serialSHA256 { lanPrintStart = nil }
+            if report.messageKind == .full || !report.presentFields.isDisjoint(with: numbered) {
+                lanPrintStart = nil
+            } else if report.presentFields.contains(.gcodeFile) {
+                lanPrintStart = report[.gcodeFile].map { .init(session: session, serialSHA256: serialSHA256, filename: $0) }
+            }
+            if report.messageKind == .delta, let start = lanPrintStart, let state = report[.state] {
+                task = .init(transportSessionID: session, printerSerialSHA256: serialSHA256,
+                             jobID: nil, taskID: nil, filename: start.filename, state: state,
+                             receivedAt: receivedAt, receivedUptime: receivedUptime, establishedUptime: receivedUptime)
+                if state == "FINISH" || state == "FAILED" { lanPrintStart = nil }
+                return
+            }
+        } else {
+            lanPrintStart = nil
         }
         let job = report[.jobID], opaqueTask = report[.taskID]
         if let filename = report[.gcodeFile], let state = report[.state], job != nil || opaqueTask != nil || report.unnumberedLANPrint {
