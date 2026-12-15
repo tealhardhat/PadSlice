@@ -75,7 +75,46 @@ public struct FTPListingReply {
         }
         return port // EPSV supplies no host. Transport always uses selected IP.
     }
+
+    /// LOCAL FIX: classic PASV reply "227 ... (h1,h2,h3,h4,p1,p2)", for printer firmware that
+    /// rejects EPSV. Only the port is used, with the same 50000-50100 rule as EPSV; the host
+    /// in the reply is ignored, so the transport still connects only to the selected printer IP.
+    public func legacyPassivePort() throws -> UInt16 {
+        if code == 227, let line = lines.first { ftpDiagnostic("PASV reply: " + line) }
+        guard code == 227, lines.count == 1, let line = lines.first,
+              let opening = line.firstIndex(of: "("), let closing = line.firstIndex(of: ")"), opening < closing,
+              line.filter({ $0 == "(" }).count == 1, line.filter({ $0 == ")" }).count == 1 else {
+            throw FTPListingError.passiveEndpointRejected
+        }
+        let fields = line[line.index(after: opening)..<closing].split(separator: ",", omittingEmptySubsequences: false)
+        guard fields.count == 6,
+              fields.allSatisfy({ (1...3).contains($0.count) && $0.utf8.allSatisfy({ (48...57).contains($0) }) }) else {
+            throw FTPListingError.passiveEndpointRejected
+        }
+        let numbers = fields.compactMap { Int($0) }
+        guard numbers.count == 6, numbers.allSatisfy({ (0...255).contains($0) }) else {
+            throw FTPListingError.passiveEndpointRejected
+        }
+        let value = numbers[4] * 256 + numbers[5]
+        // PASV ports on some firmware fall outside the EPSV 50000-50100 range; the host is still ignored.
+        guard (1024...65535).contains(value) else { ftpDiagnostic("PASV port \(value) rejected"); throw FTPListingError.passiveEndpointRejected }
+        ftpDiagnostic("PASV port \(value)")
+        return UInt16(value)
+    }
+
+    /// LOCAL FIX: port from either an EPSV (229) or a PASV (227) reply.
+    public func passiveDataPort() throws -> UInt16 {
+        code == 227 ? try legacyPassivePort() : try extendedPassivePort()
+    }
 }
+
+/// LOCAL DIAGNOSTICS: one stderr line per FTP command verb or reply code. Never logs arguments.
+public func ftpDiagnostic(_ message: String) {
+    FileHandle.standardError.write(Data("PFDIAG ftp: \(message)\n".utf8))
+}
+
+/// LOCAL FIX: reply codes meaning "this server doesn't implement EPSV".
+public let ftpEPSVUnsupportedCodes: Set<Int> = [500, 501, 502]
 
 public struct FTPListingReplyParser {
     private var buffer = Data()

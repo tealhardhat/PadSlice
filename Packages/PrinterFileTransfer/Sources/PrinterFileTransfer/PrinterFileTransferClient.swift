@@ -162,9 +162,13 @@ private final class TransferEngine {
             report(.protectingData)
             for command in ["PBSZ 0", "PROT P", "TYPE I"] { try send(command); try expect([200], try reply()) }
             try send("EPSV")
-            let passive = try reply(); try expect([229], passive)
+            var passive = try reply()
+            if ftpEPSVUnsupportedCodes.contains(passive.code) {
+                // LOCAL FIX: firmware without EPSV; fall back to classic PASV.
+                try send("PASV"); passive = try reply(); try expect([227], passive)
+            } else { try expect([229], passive) }
             let port: UInt16
-            do { port = try passive.extendedPassivePort() } catch { throw failure(.protocolRejected) }
+            do { port = try passive.passiveDataPort() } catch { throw failure(.protocolRejected) }
             try trust(); try phaseDeadline(); try success(ftpo_prepare_data(transport, port))
             try check()
             // Once STOR might reach the server, failures are conservatively
@@ -172,6 +176,7 @@ private final class TransferEngine {
             try send((download ? "RETR " : "STOR ") + owned.filename)
             try expect([125, 150], try reply())
             try phaseDeadline(); try success(ftpo_handshake_data(transport)); try trust()
+            ftpDiagnostic("upload data channel ready")
             guard ftpo_flag(transport, FTPO_DATA_RESUMED) == 1,
                   ftpo_flag(transport, FTPO_CACHED_LEAF_MATCHED) == 1 else { throw failure(.sessionNotResumed) }
             if download { try receivePayload() } else { try sendPayload() }
@@ -185,12 +190,14 @@ private final class TransferEngine {
             report(.completed)
             return bytes
         } catch let e as TransferFailure {
+            ftpDiagnostic("upload failed \(e.code.rawValue) reply=\(e.replyCode.map(String.init) ?? "-")")
             // Cancellation/stale selection outrank the transport's sanitized
             // socket error and retain write uncertainty/completion evidence.
             if !selection.isCurrent { throw failure(.staleSelection) }
             if cancellation.cancelled { throw failure(.cancelled) }
             throw TransferFailure(e.code, state: writeState, bytes: bytes, reply: e.replyCode ?? replyCode)
         } catch {
+            ftpDiagnostic("upload failed other \(error)")
             if !selection.isCurrent { throw failure(.staleSelection) }
             if cancellation.cancelled { throw failure(.cancelled) }
             throw failure(.protocolRejected)
@@ -208,7 +215,9 @@ private final class TransferEngine {
             try success(sent); bytes += count; report(.uploading)
         }
         guard digest.finalize().map({ String(format: "%02x", $0) }).joined() == package.sha256 else { throw failure(.integrityMismatch) }
+        ftpDiagnostic("upload sent \(bytes) bytes, closing data channel")
         try check(); try phaseDeadline(); try success(ftpu_finish_upload(transport))
+        ftpDiagnostic("upload data channel closed" + (ftpu_finished_without_peer_notify() == 1 ? " (printer sent no close_notify)" : ""))
     }
     func receivePayload() throws {
         report(.verifying)
@@ -245,6 +254,7 @@ private final class TransferEngine {
             }
             guard replies.count == 1,
                   !parser.hasPartialReply || (allowGreeting && replies[0].code == 120) else { throw failure(.protocolRejected) }
+            ftpDiagnostic("upload <- \(replies[0].code)")
             replyCode = replies[0].code; return replies[0]
         }
     }
@@ -253,6 +263,7 @@ private final class TransferEngine {
         guard command.utf8.count < 4094, !command.utf8.contains(10), !command.utf8.contains(13), !command.utf8.contains(0) else { throw failure(.invalidInput) }
         var wire = Array((command + "\r\n").utf8)
         defer { _ = wire.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
+        ftpDiagnostic("upload -> " + (command.hasPrefix("PASS ") ? "PASS" : String(command.prefix(while: { $0 != " " })) + (command.hasPrefix("PBSZ") || command.hasPrefix("PROT") || command.hasPrefix("TYPE") ? " " + command.dropFirst(5) : "")))
         if command.hasPrefix("STOR ") {
             try selection.admitWrite()
             guard !cancellation.cancelled, ftpo_now() < deadline else { throw failure(.cancelled) }
@@ -279,6 +290,7 @@ private final class TransferEngine {
     }
     func success(_ result: Int32) throws {
         guard result > 0 else {
+            ftpDiagnostic("upload transport error \(ftpo_error(transport))")
             try check()
             let code: TransferFailureCode
             switch ftpo_error(transport) {

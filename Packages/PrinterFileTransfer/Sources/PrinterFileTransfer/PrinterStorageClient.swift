@@ -446,8 +446,11 @@ final class StorageEngine {
     private func transfer(_ command: String, unsupported: Set<Int>,
                           sink: (UnsafeRawBufferPointer) throws -> Void) throws -> TransferOutcome {
         try send("EPSV")
-        let passive = try reply()
-        try expect([229], passive)
+        var passive = try reply()
+        if ftpEPSVUnsupportedCodes.contains(passive.code) {
+            // LOCAL FIX: firmware without EPSV; fall back to classic PASV.
+            try send("PASV"); passive = try reply(); try expect([227], passive)
+        } else { try expect([229], passive) }
         let port = try passivePort(passive)
         try trust(); try phaseDeadline(); try success(ftpo_prepare_data(transport, port))
         try check()
@@ -483,7 +486,7 @@ final class StorageEngine {
         do {
             let parsed = try audited.append(Data((line + "\r\n").utf8))
             guard parsed.count == 1 else { throw failure(.protocolRejected) }
-            return try parsed[0].extendedPassivePort()
+            return try parsed[0].passiveDataPort()
         } catch { throw failure(.protocolRejected) }
     }
 

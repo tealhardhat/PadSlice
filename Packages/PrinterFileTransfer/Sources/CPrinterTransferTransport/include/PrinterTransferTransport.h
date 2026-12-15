@@ -12,6 +12,7 @@ void ftpu_leave(void);
 int ftpu_set_deadline(ftpo_transport *transport, double deadline);
 int ftpu_data_send(ftpo_transport *transport, const uint8_t *bytes, size_t count);
 int ftpu_finish_upload(ftpo_transport *transport);
+int ftpu_finished_without_peer_notify(void); /* LOCAL FIX */
 /* Library/SSL-context/digest smoke only. Opens no socket and reads no secret. */
 int ftpu_runtime_check(uint8_t digest[32]);
 #endif

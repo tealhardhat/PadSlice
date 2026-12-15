@@ -54,8 +54,17 @@ int ftpu_data_send(ftpo_transport *t, const uint8_t *bytes, size_t count) {
     return 1;
 }
 
+static _Thread_local int finish_without_peer_notify;
+int ftpu_finished_without_peer_notify(void) { return finish_without_peer_notify; }
+
 int ftpu_finish_upload(ftpo_transport *t) {
     if (!t || !t->resumed || !t->leaf_matched || t->data_closed) return t ? fail(t, FTPO_ERR_STATE) : FTPO_FAILED;
+    finish_without_peer_notify = 0;
+    /* LOCAL FIX: Bambu P1-series FTP servers never send a reciprocal close_notify on the
+     * data channel, so waiting for it times out. Once our close_notify is out, wait at most
+     * 5 s for theirs; if it doesn't come (or the peer just closes), close the socket and
+     * let the caller require the 226 transfer-complete reply as the confirmation. */
+    double grace_end = 0;
     for (;;) {
         if (ftpu_is_cancelled(active_token) || remaining(t) < 0) return FTPO_FAILED;
         /* Send our close_notify first: it is the protected upload EOF. Wait for
@@ -67,11 +76,30 @@ int ftpu_finish_upload(ftpo_transport *t) {
             close(t->data_fd); t->data_fd = -1;
             return 1;
         }
-        if (n == 0) continue;
+        if (n == 0) { if (grace_end == 0) grace_end = ftpo_now() + 5.0; continue; }
         int error = SSL_get_error(t->data, n);
-        if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) return fail(t, FTPO_ERR_CLOSE);
+        if (error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE) {
+            if (grace_end > 0) goto peer_notify_missing;
+            return fail(t, FTPO_ERR_CLOSE);
+        }
+        if (error == SSL_ERROR_WANT_READ && grace_end > 0) {
+            int left = (int)((grace_end - ftpo_now()) * 1000.0);
+            if (left <= 0) goto peer_notify_missing;
+            struct pollfd p = {t->data_fd, POLLIN, 0};
+            int r = cancellable_poll(&p, 1, left);
+            if (r < 0 && errno == EINTR) continue;
+            if (r < 0) return fail(t, FTPO_ERR_CONNECT);
+            if (r == 0) goto peer_notify_missing;
+            continue;
+        }
         if (wait_fd(t, t->data_fd, error == SSL_ERROR_WANT_READ ? POLLIN : POLLOUT) < 0) return FTPO_FAILED;
     }
+peer_notify_missing:
+    finish_without_peer_notify = 1;
+    t->data_eof = t->data_closed = 1;
+    SSL_free(t->data); t->data = NULL;
+    close(t->data_fd); t->data_fd = -1;
+    return 1;
 }
 
 int ftpu_runtime_check(uint8_t digest[32]) {
