@@ -164,6 +164,8 @@ private struct StudioPrinterDetails: View {
     @State private var printCheck: StudioDirectPrintCheck?
     @State private var showingChoices = false
     @State private var firstSetup: Bool
+    @State private var renaming: StudioDeviceStore?   // LOCAL: printer being renamed
+    @State private var renameText = ""
 
     init(model: StudioModel, device: StudioDeviceStore, controller: StudioControllerStore) {
         self.model = model
@@ -233,6 +235,16 @@ private struct StudioPrinterDetails: View {
         .tint(StudioColor.textPrimary)
         .presentationBackground(StudioColor.window)
         .onChange(of: device.activitySessionID) { printCheck = nil }
+        .alert("Rename printer", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("Printer name", text: $renameText).accessibilityIdentifier("printers.rename.name")
+            Button("Save") {
+                if let store = renaming { store.rename(to: renameText) }
+                renaming = nil
+            }.disabled(renameText.count > 80)
+            Button("Cancel", role: .cancel) { renaming = nil }
+        } message: {
+            Text("Shown in the printer list and on the Device tab. Leave empty for \"Bambu printer\".")
+        }
     }
 
     private var printerState: String {
@@ -258,6 +270,12 @@ private struct StudioPrinterDetails: View {
                 }
             }
             .padding(.vertical, StudioSpace.x4)
+            .contentShape(Rectangle())
+            .contextMenu {
+                if device.endpoint != nil {
+                    Button("Rename", systemImage: "pencil") { renameText = device.endpoint?.name ?? ""; renaming = device }
+                }
+            }
             if let fleet, fleet.members.count > 1, !fleet.printers.isEmpty {
                 choosePrinterButton
                 if showingChoices { printerChoices(fleet) }
@@ -340,6 +358,11 @@ private struct StudioPrinterDetails: View {
             .accessibilityValue(state)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityIdentifier("printers.select." + member.id.uuidString.lowercased())
+            .contextMenu {
+                if member.store.endpoint != nil {
+                    Button("Rename", systemImage: "pencil") { renameText = member.store.endpoint?.name ?? ""; renaming = member.store }
+                }
+            }
         }
     }
 

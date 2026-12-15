@@ -2207,6 +2207,30 @@ import PrinterFileTransfer
         }
     }
 
+    /// LOCAL: renames the saved printer. Only the display name changes; the address,
+    /// serial and access code stay as they are. An empty name shows "Bambu printer".
+    @discardableResult func rename(to proposed: String) -> Bool {
+        guard var renamed = endpoint else { return false }
+        var cleaned = String.UnicodeScalarView()
+        for scalar in proposed.unicodeScalars {
+            switch scalar.properties.generalCategory {
+            case .control, .format, .surrogate, .lineSeparator, .paragraphSeparator: cleaned.append(" ")
+            default: cleaned.append(scalar)
+            }
+        }
+        renamed.name = String(String(cleaned).trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard renamed != endpoint else { return true }
+        do {
+            if try credentials.savedEndpoint(serial: renamed.serial) != nil {
+                try credentials.saveEndpoint(renamed, serial: renamed.serial)
+            }
+            try endpoints.save(renamed)
+        } catch { return false }
+        endpoint = renamed
+        return true
+    }
+
     private func persistAcceptedConnection() {
         guard let endpoint, let activeAccessCode else { return }
         do {
