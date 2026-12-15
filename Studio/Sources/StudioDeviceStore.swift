@@ -841,7 +841,21 @@ import PrinterFileTransfer
         return inventory.currentExternalHolder(now: .init(receivedAt: date(), receivedUptime: uptime()))
     }
 
+    // LOCAL DIAGNOSTICS wrapper: logs the outcome of each inventory read.
     func printerSyncInventory(_ kind: StudioPrinterSyncKind, catalog: ProfileCatalogState? = nil) throws -> StudioPrinterSyncInventory {
+        do {
+            let result = try printerSyncInventoryUndiagnosed(kind, catalog: catalog)
+            StudioDiag.log("syncInventory.\(kind)", "OK model=\(result.model) slots=\(result.slots.count)")
+            return result
+        } catch {
+            StudioDiag.log("syncInventory.\(kind)", "THROWS \(error) — \(error.localizedDescription) " +
+                "phase=\(phase) h2cInventory=\(observedH2CInventory != nil) generic=\(observedPrinterSyncInventory != nil) " +
+                "genericCode=\(observedPrinterSyncInventory?.modelCode ?? "nil") snapModel=\(currentSnapshot?.printerModel ?? "nil")")
+            throw error
+        }
+    }
+
+    private func printerSyncInventoryUndiagnosed(_ kind: StudioPrinterSyncKind, catalog: ProfileCatalogState? = nil) throws -> StudioPrinterSyncInventory {
         if phase == .awaitingStatus { throw StudioPrinterSyncError.waitingForStatus }
         guard let binding = currentH2CBinding else { throw StudioPrinterSyncError.needsConnection }
         guard mayReadPrintReviewInventory else { throw StudioPrinterSyncError.stale }
@@ -1549,6 +1563,18 @@ import PrinterFileTransfer
         // A quiet but still authenticated subscription can answer a foreground
         // read. It cannot grant command admission or resume a background send.
         let quiet = phase == .stale && !sceneIsBackgrounded && !foregroundAuthorityBlocked
+        // LOCAL DIAGNOSTICS: every input of the guard below, unchanged behavior.
+        do {
+            let inv = observedPrinterSyncInventory, bind = currentH2CBinding, snap = currentSnapshot
+            StudioDiag.log("directRead",
+                "phase=\(phase) mayRead=\(mayReadPrintReviewInventory) quiet=\(quiet) subscribed=\(acceptedSubscription) " +
+                "remote=\(connectionUsesRemoteAccess) transport=\(transport != nil) accessCode=\(activeAccessCode != nil) " +
+                "binding=\(bind != nil) inventory=\(inv != nil) bindingMatch=\(inv?.binding == bind) " +
+                "invModelCode=\(inv?.modelCode ?? "nil") versionIdentity=\(inv?.usesVersionIdentity ?? false) modelConflict=\(inv?.modelConflict ?? false) " +
+                "snapModel=\(snap?.printerModel ?? "nil") snapProduct=\(snap?.productName ?? "nil") " +
+                "conflictingProduct=\(inv?.modelCode.map { StudioPrinterIdentityPolicy.hasConflictingProduct(model: $0, product: snap?.productName) } ?? false) " +
+                "history=\(bind.map { String(describing: modelHistory.state(for: $0.deviceKey)) } ?? "nil")")
+        }
         guard mayReadPrintReviewInventory || quiet, acceptedSubscription, !connectionUsesRemoteAccess,
               transport != nil, activeAccessCode != nil,
               let binding = currentH2CBinding, let inventory = observedPrinterSyncInventory, inventory.binding == binding,

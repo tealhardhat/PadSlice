@@ -48,10 +48,14 @@ final class StudioStatusRequestLimiter: @unchecked Sendable {
         var record = records[serial] ?? Record()
         if !record.h2c && !authenticatedH2CHint, let last = record.last {
             let age = max(0, now - last)
-            if age < 300 { return .deferred(age: age, delay: 300 - age) }
+            if age < 300 {
+                StudioDiag.log("fullRequest", "DEFERRED at \(String(format: "%.1f", now)) age=\(Int(age))s wait=\(Int(300 - age))s")
+                return .deferred(age: age, delay: 300 - age)
+            }
         }
         record.last = now
         records[serial] = record
+        StudioDiag.log("fullRequest", "SENT at \(String(format: "%.1f", now)) h2c=\(record.h2c)")
         return .sent
     }
 }

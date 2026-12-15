@@ -12,7 +12,11 @@ struct StudioDirectPrintCheck: Equatable {
     @MainActor init?(device: StudioDeviceStore, session: UUID) {
         self.session = session
         boundary = device.printReviewBoundary()
-        guard let result = device.requestDirectPrintStatus(.review, session: session) else { return nil }
+        guard let result = device.requestDirectPrintStatus(.review, session: session) else {
+            StudioDiag.log("directCheck", "requestDirectPrintStatus returned nil at \(String(format: "%.1f", ProcessInfo.processInfo.systemUptime))")
+            return nil
+        }
+        StudioDiag.log("directCheck", "request \(result) at \(String(format: "%.1f", ProcessInfo.processInfo.systemUptime))")
         switch result {
         case .sent: deadline = .now + .seconds(10)
         case .deferred(_, let delay): deadline = .now + .seconds(delay)
@@ -53,7 +57,10 @@ struct StudioDirectPrintCheckNotice: View {
                 do { try await Task.sleep(until: current.deadline, clock: .continuous) } catch { return }
                 guard !Task.isCancelled, check == current, device.directPrintReadSession == current.session else { return }
                 if current.answered(by: device) { check = nil }
-                else { check?.timedOut = true }
+                else {
+                    StudioDiag.log("directCheck", "TIMED OUT at \(String(format: "%.1f", ProcessInfo.processInfo.systemUptime))")
+                    check?.timedOut = true
+                }
             }
         }
     }

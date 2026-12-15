@@ -740,6 +740,13 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
         guard let report else { return }
         guard let raw = root["print"]?.object,
               raw["command"]?.text == "push_status" else { throw StudioPrinterSyncError.incomplete("status report") }
+        // LOCAL DIAGNOSTICS
+        StudioDiag.log("report", "kind=\(report.kind) usableFull=\(report.usableFull) printer_type=\(raw["printer_type"]?.text ?? "absent") " +
+            "hasAMS=\(raw["ams"] != nil) modelCode(before)=\(modelCode ?? "nil") versionIdentity=\(usesVersionIdentity) a1Family=\(isA1Family)")
+        if raw["ams"] != nil {
+            StudioDiag.log("ams.received", "at uptime \(String(format: "%.1f", receipt.receivedUptime)) kind=\(report.kind) " +
+                "willStore=\(!((isA1Family || usesVersionIdentity) && !(report.kind == .full && report.usableFull)))")
+        }
         if let value = raw["printer_type"] {
             let previousCode = modelCode
             statusModel = value
@@ -841,6 +848,10 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
         // accompanying board report on the same authenticated session.
         let confirmedP1S = uniqueModules && product == "Bambu Lab P1S" && hardware[0]["hw_ver"]?.text == "AP04" &&
             projects.allSatisfy { $0 == Self.p1sCode }
+        // LOCAL DIAGNOSTICS
+        StudioDiag.log("version", "product=\(product ?? "nil") otaCount=\(ota.count) esp32Count=\(hardware.count) " +
+            "esp32hw=\(hardware.first?["hw_ver"]?.text ?? "nil") projects=\(projects) uniqueModules=\(uniqueModules) " +
+            "confirmedP1S=\(confirmedP1S) confirmedA1=\(confirmedA1) confirmedMini=\(confirmedMini)")
         let previousCode = modelCode
         let previousConflict = modelConflict
         if let product { versionProduct = product }

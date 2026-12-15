@@ -2495,6 +2495,9 @@ struct StudioPrintSheet: View {
     }
 
     @MainActor private func requestPrinterReport() {
+        // LOCAL DIAGNOSTICS
+        StudioDiag.log("printSheet.requestReport", "route=\(String(describing: gate.route)) phase=\(device.phase) " +
+            "directReviewSession=\(directReviewSession != nil) waitingDirect=\(waitingForDirectReport) at \(String(format: "%.1f", ProcessInfo.processInfo.systemUptime))")
         if let session = directReviewSession {
             guard !waitingForDirectReport else { return }
             retireReportRefresh()
@@ -2682,6 +2685,10 @@ struct StudioPrintSheet: View {
                 StudioBridgePrintSlot(syncSlot: $0, catalog: model.catalog)
             }
         } catch {
+            // LOCAL DIAGNOSTICS
+            StudioDiag.log("printSheet.readSlots", "FAILED \(error) route=\(String(describing: gate.route)) " +
+                "directReviewSession=\(directReviewSession != nil) rack=\(isRackPrint) conflicting=\(conflictingPrinter) " +
+                "external=\(confirmedExternalSpool != nil)")
             slots = []
             // Keep choices while a report is unavailable. The next report
             // must still match their binding and contents to restore them.
