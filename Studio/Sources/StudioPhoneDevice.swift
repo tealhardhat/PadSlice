@@ -82,9 +82,9 @@ extension StudioDeviceView {
             Button { showsPrinterDetails = true } label: {
                 HStack(spacing: StudioSpace.x8) {
                     if !dynamicTypeSize.isAccessibilitySize {
-                        Image("PolyformPrinterMark").resizable().scaledToFit()
-                            .frame(width: 23, height: 26)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                        Image("PadSliceMark").resizable().scaledToFit()
+                            .frame(width: 26, height: 26)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                             .accessibilityHidden(true)
                     }
                     Text(printerName).studioPhoneFont(22, relativeTo: .title, weight: .bold)

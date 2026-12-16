@@ -5,7 +5,8 @@ struct StudioPrinterEndpoint: Codable, Equatable, Sendable {
     var name: String
     var host: String
     var serial: String
-    var displayName: String { name.isEmpty ? "Bambu printer" : name }
+    /// The owner's name for it; unnamed, the model its serial names ("Bambu Lab P1S"), else "Bambu printer".
+    var displayName: String { name.isEmpty ? StudioPrinterFinder.Found.modelName(serial: serial) : name }
     var serialSuffix: String { String(serial.suffix(4)) }
 }
 

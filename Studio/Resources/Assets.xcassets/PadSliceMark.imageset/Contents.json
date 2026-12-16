@@ -1,0 +1,8 @@
+{
+  "images": [
+    { "filename": "PadSliceMark@1x.png", "idiom": "universal", "scale": "1x" },
+    { "filename": "PadSliceMark@2x.png", "idiom": "universal", "scale": "2x" },
+    { "filename": "PadSliceMark@3x.png", "idiom": "universal", "scale": "3x" }
+  ],
+  "info": { "author": "xcode", "version": 1 }
+}

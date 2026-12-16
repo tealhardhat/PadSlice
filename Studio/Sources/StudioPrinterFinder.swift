@@ -21,7 +21,10 @@ import Security
         var serialEnding: String { "••••" + String(serial.suffix(4)) }
         /// The model its serial number names ("Bambu Lab P1S"), so a list of printers on
         /// this Wi-Fi tells them apart before one is added; "Bambu printer" for any other.
-        var modelName: String { Self.modelsBySerialPrefix[String(serial.prefix(3)).uppercased()] ?? "Bambu printer" }
+        var modelName: String { Self.modelName(serial: serial) }
+        static func modelName(serial: String) -> String {
+            modelsBySerialPrefix[String(serial.prefix(3)).uppercased()] ?? "Bambu printer"
+        }
 
         /// The `sn_prefix` of each model in Bambu Studio's printer profiles (resources/printers/*.json).
         static let modelsBySerialPrefix: [String: String] = [
