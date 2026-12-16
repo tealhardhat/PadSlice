@@ -2766,7 +2766,8 @@ import PrinterFileTransfer
         if observedPrinterSyncInventory?.binding != binding { observedPrinterSyncInventory = .init(binding: binding) }
         do {
             try observedPrinterSyncInventory?.consume(root: root, report: report,
-                receipt: .init(receivedAt: receipt.receivedAt, receivedUptime: receipt.receivedUptime), binding: binding)
+                receipt: .init(receivedAt: receipt.receivedAt, receivedUptime: receipt.receivedUptime), binding: binding,
+                renewsOnDelta: localNetworkDeltas)
         } catch {
             // Adapter failure is local: no status request, retry, trace marker or physical command.
             try? observedPrinterSyncInventory?.invalidate()

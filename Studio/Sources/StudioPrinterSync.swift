@@ -720,13 +720,14 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
 
     /// consume(_:report:receipt:binding:) for the envelope the reducer already
     /// parsed (StudioPrinterTelemetryReducer.parse), so the report is parsed once.
+    /// `renewsOnDelta` (LOCAL, PadSlice): see renewUnchangedReadings.
     mutating func consume(root: [String: PrinterJSON], report: StudioH2CReportPatch?, receipt: StudioH2CObservationReceipt,
-                          binding: StudioH2CObservationBinding) throws {
-        try consume(report: report, receipt: receipt, binding: binding) { root }
+                          binding: StudioH2CObservationBinding, renewsOnDelta: Bool = false) throws {
+        try consume(report: report, receipt: receipt, binding: binding, renewsOnDelta: renewsOnDelta) { root }
     }
 
     private mutating func consume(report: StudioH2CReportPatch?, receipt: StudioH2CObservationReceipt,
-                                  binding: StudioH2CObservationBinding,
+                                  binding: StudioH2CObservationBinding, renewsOnDelta: Bool = false,
                                   envelope: () throws -> [String: PrinterJSON]) throws {
         guard generationsAvailable, self.binding == binding else { throw StudioPrinterSyncError.changed }
         guard receipt.receivedAt.timeIntervalSince1970.isFinite,
@@ -814,6 +815,31 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
                 if units != ams?.value { ams = nil }
             } else { ams = .init(value: units, receipt: receipt) }
         } else if replaceMissing { ams = nil; deferredAMS = nil }
+        if renewsOnDelta, report.kind == .delta,
+           raw.keys.contains(where: { !["command", "msg", "sequence_id"].contains($0) }) {
+            renewUnchangedReadings(receipt)
+        }
+    }
+
+    /// LOCAL (PadSlice): on the local network, printers send only changed fields between
+    /// full reports (P1P/P1S nothing else), and full reports are limited to one per 5
+    /// minutes, so nozzle and AMS readings passed their 30 s limit while still true: the
+    /// Prepare sidebar, Use printer's filaments and print from storage then waited on the
+    /// printer. A delta with content in this session renews readings it left unchanged.
+    /// Readings it changed were already replaced or retired above (an AMS delta that
+    /// differs still retires the AMS reading until a full report); the H2 tool rack is not
+    /// renewed; sending a print still needs its own fresh full report.
+    private mutating func renewUnchangedReadings(_ receipt: StudioH2CObservationReceipt) {
+        func renewed<T>(_ stamp: Stamp<T>?) -> Stamp<T>? {
+            guard let stamp, stamp.value != nil, receipt.receivedAt >= stamp.receipt.receivedAt,
+                  receipt.receivedUptime >= stamp.receipt.receivedUptime else { return stamp }
+            return .init(value: stamp.value, receipt: receipt)
+        }
+        legacyNozzle = renewed(legacyNozzle)
+        modernNozzles = renewed(modernNozzles)
+        extruders = renewed(extruders)
+        ams = renewed(ams)
+        externalHolder = renewed(externalHolder)
     }
 
     private mutating func observeVersion(_ info: [String: PrinterJSON], receipt: StudioH2CObservationReceipt) throws {
