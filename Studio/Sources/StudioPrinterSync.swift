@@ -689,6 +689,10 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
     private var toolRack: Stamp<StudioRackInventory>?
     private(set) var extruders: Stamp<[Int]>?
     private(set) var ams: Stamp<[Unit]>?
+    /// LOCAL (PadSlice): the last full report's "ams" object with later local-network
+    /// deltas merged in (units and trays matched by id), so a P1S AMS delta updates
+    /// the AMS reading instead of retiring it until the next rate-limited full report.
+    private var mergedLocalAMS: PrinterJSON?
     private var lastReceipt: StudioH2CObservationReceipt?
     private var generationsAvailable = true
 
@@ -700,7 +704,7 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
         try advance()
         statusModel = nil; versionModel = nil; versionProduct = nil; versionIdentityReceipt = nil
         identityReceipt = nil; legacyNozzle = nil; modernNozzles = nil; extruders = nil; ams = nil; deferredAMS = nil; externalHolder = nil
-        toolRack = nil
+        toolRack = nil; mergedLocalAMS = nil
         // Keep the receipt watermark and generation within this binding.
     }
     private mutating func advance() throws {
@@ -755,12 +759,25 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
             statusModel = value
             if previousCode != modelCode || modelConflict {
                 legacyNozzle = nil; modernNozzles = nil; extruders = nil; ams = nil; deferredAMS = nil; externalHolder = nil
+                mergedLocalAMS = nil
             }
             identityReceipt = modelCode == nil ? nil : receipt
         }
         let replaceMissing = report.kind == .full && report.usableFull
         if replaceMissing {
             externalHolder = .init(value: ExternalHolder.read(raw), receipt: receipt)
+        } else if renewsOnDelta, raw["vir_slot"] == nil, let tray = raw["vt_tray"]?.object, tray["tray_type"] != nil {
+            // LOCAL (PadSlice): a local printer's single external spool (P1/P2 vt_tray). A
+            // delta naming its material is that spool's whole state; one without
+            // tray_type (remain, k) leaves it as it was.
+            let before = externalHolder?.value
+            externalHolder = .init(value: ExternalHolder.read(["vt_tray": .object(tray)]), receipt: receipt)
+            if before != externalHolder?.value {
+                StudioDiag.trace("ams.delta.external", "\(before.map { "\($0.id) \($0.material)" } ?? "none") -> " +
+                                 "\(externalHolder?.value.map { "\($0.id) \($0.material)" } ?? "none")")
+            }
+        } else if renewsOnDelta, raw["vir_slot"] == nil, raw["vt_tray"]?.object != nil {
+            // Unchanged material: renewed with the other readings below.
         } else if raw["vt_tray"] != nil || raw["vir_slot"] != nil {
             // A patch can retire a choice. Only a complete report can prove
             // that no second holder or conflicting source exists.
@@ -810,11 +827,30 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
             deferredAMS = replaceMissing && statusModel == nil
                 ? .init(value: raw.filter { ["ams", "flag3"].contains($0.key) }, receipt: receipt) : nil
             let units = Self.units(rawAMS, report: raw, modelCode: modelCode)
-            if (isA1Family || usesVersionIdentity) && !replaceMissing {
+            if replaceMissing { mergedLocalAMS = units == nil ? nil : rawAMS }
+            if !replaceMissing, renewsOnDelta, let base = mergedLocalAMS, !isA1Family {
+                // LOCAL (PadSlice): merge this delta into the last full AMS report, as Bambu
+                // Studio does. Presence still comes from ams_exist_bits/tray_exist_bits, and a
+                // unit plugged in or removed (ams_exist_bits changed) waits for a full report.
+                let merged = Self.mergeAMSDelta(base, rawAMS)
+                let mergedUnits = merged.flatMap { Self.units($0, report: raw, modelCode: modelCode) }
+                if let merged, let mergedUnits {
+                    if mergedUnits != ams?.value {
+                        StudioDiag.trace("ams.delta", "merged: " + Self.describe(ams?.value) + " -> " + Self.describe(mergedUnits))
+                    }
+                    mergedLocalAMS = merged
+                    ams = .init(value: mergedUnits, receipt: receipt)
+                } else {
+                    StudioDiag.trace("ams.delta", "not merged (" + (merged == nil ? "AMS units changed" : "incomplete") +
+                                     "); waiting for a full report")
+                    mergedLocalAMS = nil
+                    if units != ams?.value { ams = nil }
+                }
+            } else if (isA1Family || usesVersionIdentity) && !replaceMissing {
                 // Deltas can invalidate a review, but never create or renew one.
                 if units != ams?.value { ams = nil }
             } else { ams = .init(value: units, receipt: receipt) }
-        } else if replaceMissing { ams = nil; deferredAMS = nil }
+        } else if replaceMissing { ams = nil; deferredAMS = nil; mergedLocalAMS = nil }
         if renewsOnDelta, report.kind == .delta,
            raw.keys.contains(where: { !["command", "msg", "sequence_id"].contains($0) }) {
             renewUnchangedReadings(receipt)
@@ -1045,6 +1081,40 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
         guard now.receivedAt.timeIntervalSince1970.isFinite, now.receivedUptime.isFinite,
               ages.allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 30 }) else { throw StudioPrinterSyncError.stale }
         return value
+    }
+
+    /// LOCAL (PadSlice): the AMS object after a delta. Scalars replace; the unit list and each
+    /// unit's tray list merge by id (fields of a listed tray replace the old ones). nil when
+    /// the delta changes which units exist.
+    static func mergeAMSDelta(_ base: PrinterJSON, _ delta: PrinterJSON) -> PrinterJSON? {
+        guard case .object(var result) = base, case .object(let update) = delta else { return nil }
+        if let bits = update["ams_exist_bits"], bits != result["ams_exist_bits"] { return nil }
+        for (key, value) in update { result[key] = key == "ams" ? mergeByID(result[key], value) : value }
+        return .object(result)
+    }
+    private static func mergeByID(_ base: PrinterJSON?, _ delta: PrinterJSON) -> PrinterJSON {
+        switch (base, delta) {
+        case (.object(var old)?, .object(let new)):
+            for (key, value) in new { old[key] = key == "tray" ? mergeByID(old[key], value) : value }
+            return .object(old)
+        case (.array(let old)?, .array(let new)):
+            guard old.allSatisfy({ $0.object?["id"] != nil }), new.allSatisfy({ $0.object?["id"] != nil }) else { return delta }
+            var result = old
+            for entry in new {
+                if let index = result.firstIndex(where: { $0.object?["id"] == entry.object?["id"] }) {
+                    result[index] = mergeByID(result[index], entry)
+                } else { result.append(entry) }
+            }
+            return .array(result)
+        default: return delta
+        }
+    }
+    private static func describe(_ units: [Unit]?) -> String {
+        guard let units else { return "none" }
+        return units.map { unit in
+            "AMS\(unit.id)[" + unit.trays.map { $0.present ? "\($0.id):\($0.material) \($0.color ?? "")" : "\($0.id):empty" }
+                .joined(separator: ", ") + "]"
+        }.joined(separator: " ")
     }
 
     private static func units(_ value: PrinterJSON, report: [String: PrinterJSON], modelCode: String?) -> [Unit]? {

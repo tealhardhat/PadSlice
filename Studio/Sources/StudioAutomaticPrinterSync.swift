@@ -150,6 +150,47 @@ import Foundation
         return true
     }
 
+    /// LOCAL (PadSlice): why the last Sync printer tap couldn't run.
+    @Published private(set) var manualSyncNote: String?
+    @Published private(set) var manualSyncRunning = false
+
+    /// LOCAL (PadSlice): the always-shown Sync printer button in Prepare. On the local
+    /// network it first asks the printer for a full report (the print-review read, 10 s
+    /// cooldown), waits up to 8 s for its nozzles and AMS, then re-applies the printer,
+    /// nozzles, AMS filaments and colors to this project, as "Sync to" does after a
+    /// manual change. Never writes to the printer.
+    func syncFromPrinter(for device: StudioDeviceStore) async {
+        guard self.device === device, let model, !manualSyncRunning else { return }
+        manualSyncRunning = true; manualSyncNote = nil
+        defer { manualSyncRunning = false }
+        publish(.syncing)
+        if let session = device.directPrintReadSession {
+            let decision = device.requestDirectPrintStatus(.review, session: session)
+            StudioDiag.trace("printerSync.manual", "asked for a full report: \(decision.map { String(describing: $0) } ?? "not sent")")
+        }
+        let start = ProcessInfo.processInfo.systemUptime
+        var inventory: StudioPrinterSyncAction.AutomaticInventory?
+        var lastError: Error?
+        repeat {
+            try? await Task.sleep(for: .milliseconds(500))
+            do {
+                inventory = try StudioPrinterSyncAction.automaticInventory(model: model, device: device)
+                lastError = nil
+                if inventory?.spools != nil { break }
+            } catch { lastError = error }
+        } while ProcessInfo.processInfo.systemUptime - start < 8 && !Task.isCancelled
+        guard let inventory, let owner = owner(model, device) else {
+            manualSyncNote = (lastError?.localizedDescription ?? "The printer didn't send a current report.") +
+                " Check that it's connected, then try again."
+            StudioDiag.trace("printerSync.manual", "FAILED: \(manualSyncNote ?? "")")
+            request()
+            return
+        }
+        StudioDiag.trace("printerSync.manual", "syncing model=\(inventory.hardware.model) spools=\(inventory.spools == nil ? "none" : "yes")")
+        pendingRestore = Restore(input: Input(owner: owner, inventory: inventory), gate: gate, revision: model.profileRevision)
+        request()
+    }
+
     // Reuse the existing grouping expiry tick. This does not poll the printer.
     func checkFreshness() {
         if !reviewBlocked, device?.phase == .connected || deferred { request() }

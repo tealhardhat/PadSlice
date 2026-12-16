@@ -1249,12 +1249,14 @@ struct StudioSidebar: View {
         let device: StudioDeviceStore
 
         var body: some View {
-            if let target = sync.restoreTarget(for: device) {
-                let syncing = sync.state == .syncing
-                let name = StudioSidebar.shortPrinterName(target)
-                let title = syncing ? "Syncing to " + name + "…" : "Sync to " + name
+            // LOCAL (PadSlice): always shown for the selected printer, not only after a
+            // manual change paused the automatic sync. Asks the printer for a current report.
+            if let target = sync.restoreTarget(for: device) ?? device.projectPrinterModel ?? device.endpoint.map({ _ in "printer" }) {
+                let syncing = sync.state == .syncing || sync.manualSyncRunning
+                let name = target == "printer" ? "printer" : StudioSidebar.shortPrinterName(target)
+                let title = syncing ? "Syncing with " + name + "…" : "Sync with " + name
                 VStack(alignment: .leading, spacing: StudioSpace.x4) {
-                    Button { sync.syncNow(for: device) } label: {
+                    Button { Task { await sync.syncFromPrinter(for: device) } } label: {
                         Label(title, systemImage: "arrow.triangle.2.circlepath")
                             .studioFont(.rowLabel, weight: .semibold)
                             .foregroundStyle(StudioColor.accentText)
@@ -1267,8 +1269,14 @@ struct StudioSidebar: View {
                     .accessibilityLabel(title)
                     .accessibilityHint("Updates this project with the connected printer’s nozzles and available AMS filaments and colors.")
                     .accessibilityIdentifier("profiles.printer.syncNow")
-                    .disabled(working.working || !sync.canSyncNow)
-                    if case .blocked(let message) = sync.state {
+                    .disabled(working.working || syncing)
+                    if let note = sync.manualSyncNote {
+                        Text(note).studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if case .blocked(let message) = sync.state {
+                        Text(message).studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    } else if case .paused(let message) = sync.state {
                         Text(message).studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
