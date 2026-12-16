@@ -1083,7 +1083,7 @@ struct StudioPrintSheet: View {
         return routeIdentityBlock(fileRoute) == nil && !preparing && !sending && job == nil && fileOnlyModelProblem == nil &&
         fileTransfers.blockingRecord == nil && fileTransfers.issue == nil &&
         lan.blockingJob == nil && lan.watchingJob == nil && !lan.isSending &&
-        StudioStorageStore.printFromStorageBlocker == nil && !StudioStorageStore.shared.isBusy &&
+        StudioStorageStore.printFromStorageBlocker(for: device) == nil && !StudioStorageStore.shared.isBusy &&
         (StudioFileSender.usesFixture || (!device.connectionUsesRemoteAccess && device.localPrintAccess() != nil) ||
          StudioRemoteStorage.identity(controller: controller, device: device) != nil)
     }
@@ -1115,7 +1115,7 @@ struct StudioPrintSheet: View {
                     if !transport.isCurrent() { return "The printer connection changed. Try again." }
                     if lan.blockingJob != nil || lan.watchingJob != nil || lan.isSending { return "A print is being sent." }
                     if let mismatch = fileOnlyModelProblem { return mismatch }
-                    return StudioStorageStore.printFromStorageBlocker
+                    return StudioStorageStore.printFromStorageBlocker(for: device)
                 })
         } catch { fileTransferProblem = (error as? LocalizedError)?.errorDescription ?? "The file couldn't be sent." }
     }
@@ -1964,7 +1964,7 @@ struct StudioPrintSheet: View {
             return ("The last print is still starting on the printer.", ("Open printer", { close(); showPrinter() }))
         }
         if lan.blockingJob != nil { return ("A previous print needs checking first.", nil) }
-        if let storage = StudioStorageStore.printFromStorageBlocker { return (storage, ("Open printer", { close(); showPrinter() })) }
+        if let storage = StudioStorageStore.printFromStorageBlocker(for: device) { return (storage, ("Open printer", { close(); showPrinter() })) }
         if let controller, let motion = controller.attempt, [.jog, .home].contains(motion.request.kind) {
             let name = motion.request.kind == .home ? "Home" : "move"
             // An uncertain Home/move: the owner checks the printer and clears it here.
@@ -2948,7 +2948,7 @@ struct StudioPrintSheet: View {
             if let firmware = Self.firmwareBlock(device.printReviewSnapshot?.firmwareUpgradeState) { return firmware }
             if route == .viaMac {
                 if let operation = printerOperationInFlight { return operation }
-                if let storage = StudioStorageStore.printFromStorageBlocker { return storage }
+                if let storage = StudioStorageStore.printFromStorageBlocker(for: device) { return storage }
                 guard device.statusIsFresh, printerIdle else { return "The printer is no longer confirmed idle. Refresh the printer." }
             }
             if let issue = model.printPreparationProblem(package, plate: submittedPlate) { return issue }
@@ -3039,7 +3039,7 @@ struct StudioPrintSheet: View {
                                     blockedElsewhere: {
                                         if let issue = submissionReviewProblem() { return issue }
                                         if let operation = printerOperationInFlight { return operation }
-                                        if let storage = StudioStorageStore.printFromStorageBlocker { return storage }
+                                        if let storage = StudioStorageStore.printFromStorageBlocker(for: device) { return storage }
                                         // Checked before the upload, so nothing lands on the stick for nothing.
                                         if let upgrade = device.snapshot?.firmwareUpgradeState,
                                            upgrade.isUpdating || upgrade.forceUpgrade || upgrade.consistencyRequest {

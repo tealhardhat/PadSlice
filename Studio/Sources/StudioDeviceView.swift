@@ -3035,7 +3035,7 @@ private struct StudioStuckPrintsCard: View {
     let lines: [String]
     @MainActor static func lines(storage: StudioStorageStore, lan: StudioLANPrinter?) -> [String] {
         var out: [String] = []
-        if let job = storage.printJob, job.blocks { out.append("Files: " + job.fileName + " (" + job.headline.lowercased() + ")") }
+        for job in storage.blockingJobs { out.append("Files: " + job.fileName + " (" + job.headline.lowercased() + ")") }
         if let lan {
             if let job = lan.blockingJob { out.append("Print sheet: " + job.taskName) }
             else if lan.watchingJob != nil { out.append("Print sheet: a print is still being watched") }

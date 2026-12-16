@@ -440,7 +440,7 @@ struct StudioUsageInvitation: ViewModifier {
                 // Consent goes first. Neither informational sheet needs a
                 // route change, and resolved history must not strand both.
                 // The reset fence omits uncertain storage jobs, so check here.
-                guard StudioStorageStore.shared.printJob?.blocks != true,
+                guard StudioStorageStore.shared.blockingJobs.isEmpty,
                       StudioCompanionReminder.allowsReminder(printer: printer, link: link) else { return false }
             } else {
                 // Preserve the full route fence for the installer and

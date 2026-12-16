@@ -142,7 +142,7 @@ struct StudioRouteRace: Sendable {
             let activeLANJob = hasBlockingLANJob && lanPrinter.jobs.contains { job in
                 job.blocks && ![.attention, .uncertain, .unconfirmed].contains(job.state)
             }
-            let storagePrint = storage.printJob
+            let storagePrint = storage.mostUrgentJob
             let macPrint = controller.status?.lan_print
             return IdleState(
                 deviceCanYield: device.canYieldAutomaticRoute,

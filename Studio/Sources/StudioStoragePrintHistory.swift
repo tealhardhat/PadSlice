@@ -78,8 +78,20 @@ import PrinterFileTransfer
     var restoredJob: StudioStoragePrintJob? {
         records.last(where: { $0.job?.blocks == true })?.job ?? records.last(where: { !$0.dismissed })?.job
     }
+    /// LOCAL (PadSlice): restoredJob for each printer (binding.printerSHA256).
+    var restoredJobs: [String: StudioStoragePrintJob] {
+        var result: [String: StudioStoragePrintJob] = [:]
+        for printer in Set(records.map(\.binding.printerSHA256)) {
+            let mine = records.filter { $0.binding.printerSHA256 == printer }
+            if let job = mine.last(where: { $0.job?.blocks == true })?.job ?? mine.last(where: { !$0.dismissed })?.job {
+                result[printer] = job
+            }
+        }
+        return result
+    }
     func begin(_ job: StudioStoragePrintJob, binding: Binding) throws {
-        guard issue == nil, !records.contains(where: { $0.job?.blocks == true }),
+        // LOCAL (PadSlice): only this printer's unresolved print blocks a new one.
+        guard issue == nil, !records.contains(where: { $0.job?.blocks == true && $0.binding.printerSHA256 == binding.printerSHA256 }),
               !records.contains(where: { $0.id == job.id }), job.state == .sending else { throw Failure.unavailable }
         let record = Record(id: job.id, createdAt: Date(), path: job.path.components, fileName: job.fileName,
                             plateIndex: job.plateIndex, binding: binding, state: job.state.rawValue,

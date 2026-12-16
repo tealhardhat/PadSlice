@@ -58,13 +58,15 @@ enum StudioStorageCommand {
     /// app's option encoding (StudioProjectFile): bed leveling, flow and
     /// nozzle-offset calibration Auto, timelapse off. A current reviewed
     /// printer hotend assignment is attached when this plate needs one.
-    static func projectFile(_ plan: StudioStoragePrintPlan, printerModel: String? = nil) -> [String: Any] {
+    static func projectFile(_ plan: StudioStoragePrintPlan, printerModel: String? = nil,
+                            options: StudioStoragePrintOptions = .init()) -> [String: Any] {
         let arrays = StudioBridgePrintPlan.mappingArrays(projectFilamentCount: plan.projectFilamentCount, used: plan.filaments)
         let request = StudioProjectFileRequest(taskName: taskName(plan.fileName), plateIndex: plan.plate.index,
             amsMapping: arrays.v0, amsMapping2: arrays.v1, nozzleMapping: plan.nozzleMapping,
             useAMS: plan.filaments.contains { $0.slot.map { !$0.isExternal } ?? false },
-            bedLeveling: 2, flowCalibration: flowCalibration(printerModel: printerModel),
-            nozzleOffsetCalibration: plan.twoNozzles ? 2 : 0, timelapse: false)
+            bedLeveling: options.bedLeveling,
+            flowCalibration: flowCalibration(printerModel: printerModel) == 0 ? 0 : options.flowCalibration,
+            nozzleOffsetCalibration: plan.twoNozzles ? 2 : 0, timelapse: options.timelapse)
         return StudioProjectFile.fields(request, file: plan.path.relativePath)
     }
 
@@ -878,7 +880,24 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     @Published private(set) var deleting: PrinterStoragePath?
     @Published private(set) var downloads: [PrinterStoragePath: Download] = [:]
     @Published private(set) var notice: Notice?
-    @Published private(set) var printJob: StudioStoragePrintJob?
+    /// LOCAL (PadSlice): the latest print from storage for each printer (printer SHA-256), so a
+    /// print still starting on one printer no longer blocks Files printing on another.
+    @Published private(set) var jobs: [String: StudioStoragePrintJob] = [:]
+    /// The printer the Files page shows; its job is `printJob`.
+    @Published private(set) var focusedPrinter: String?
+    var printJob: StudioStoragePrintJob? { focusedPrinter.flatMap { jobs[$0] } }
+    /// Every print from storage still blocking new prints, on any printer.
+    var blockingJobs: [StudioStoragePrintJob] { jobs.values.filter(\.blocks).sorted { $0.fileName < $1.fileName } }
+    /// For checks that know no printer: a blocking job anywhere, else the shown one.
+    var mostUrgentJob: StudioStoragePrintJob? { blockingJobs.first ?? printJob }
+    static func printerKey(_ device: StudioDeviceStore) -> String? {
+        device.endpoint.map { StudioRemotePrintPolicy.printerSerialSHA256($0.serial) }
+    }
+    func focus(_ device: StudioDeviceStore) {
+        let key = Self.printerKey(device)
+        if focusedPrinter != key { focusedPrinter = key }
+    }
+    private func jobKey(_ id: UUID) -> String? { jobs.first { $0.value.id == id }?.key }
     private let usage: any StudioPrintUsageRecording
     private var pendingPrintUsage: (id: UUID, startedAt: Date, route: StudioUsageSharing.Route)?
     @Published private(set) var printHistoryIssue: String?
@@ -905,7 +924,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     var listingTaskForTesting: Task<Void, Never>? { listTask }
     private var listingRequestID: UUID?
     private var transferTask: Task<Void, Never>?
-    private var watchTask: Task<Void, Never>?
+    private var watchTasks: [UUID: Task<Void, Never>] = [:]
     private var images: [String: UIImage] = [:]
     /// The app's other print ledgers, from the page (StudioView's shared
     /// StudioLANPrinter and the paired controller). Without them the Print
@@ -958,7 +977,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         self.makeBrowser = makeBrowser; self.availability = availability; self.ledgerBlock = ledgerBlock
         self.downloadsRoot = downloadsRoot
         printHistory = StudioStoragePrintHistory(url: historyURL)
-        printJob = printHistory.restoredJob; printHistoryIssue = printHistory.issue
+        jobs = printHistory.restoredJobs; printHistoryIssue = printHistory.issue
         if usage.enabled, printHistoryIssue == nil, let interrupted = printHistory.interruptedPrint {
             // The file browser binding cannot prove the MQTT transport.
             usage.printOutcome(.printUnconfirmed, route: .unknown, jobKey: interrupted.id.uuidString, startedAt: interrupted.startedAt)
@@ -1014,8 +1033,15 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     /// its outcome is unknown and unchecked. nil when nothing blocks.
     static var printFromStorageBlocker: String? {
         if let issue = shared.printHistoryIssue { return issue }
-        return shared.printJob?.blocks == true
-            ? "A print started from the printer's storage is still starting or needs checking. Check the printer first." : nil
+        return shared.blockingJobs.isEmpty ? nil
+            : "A print started from the printer's storage is still starting or needs checking. Check the printer first."
+    }
+    /// LOCAL (PadSlice): the same, for one printer only.
+    static func printFromStorageBlocker(for device: StudioDeviceStore) -> String? {
+        if let issue = shared.printHistoryIssue { return issue }
+        guard let key = printerKey(device) else { return printFromStorageBlocker }
+        return shared.jobs[key]?.blocks == true
+            ? "A print started from this printer's storage is still starting or needs checking. Check the printer first." : nil
     }
 
     func attach(lanPrinter: StudioLANPrinter?, controller: StudioControllerStore?) {
@@ -1030,9 +1056,10 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     }
 
     /// Every other print ledger, as the Print sheet's StudioPrintRouteGate reads them.
-    func otherPrintBlocker() -> String? {
+    func otherPrintBlocker(_ device: StudioDeviceStore? = nil) -> String? {
         if let issue = printHistoryIssue { return issue }
-        if printJob?.blocks == true { return "The last print from storage is still starting or needs checking." }
+        let mine = device.flatMap(Self.printerKey).flatMap { jobs[$0] } ?? (device == nil ? mostUrgentJob : nil)
+        if mine?.blocks == true { return "The last print from storage on this printer is still starting or needs checking." }
         if let lanPrinter {
             if lanPrinter.fileTransfers.blockingRecord != nil { return "Finish or check the file transfer in the Print sheet first." }
             if let issue = lanPrinter.recordIssue { return issue }
@@ -1499,7 +1526,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
             context.singleNozzleDiameter = hardware.legacyNozzleDiameter ?? hardware.nozzles.first?.diameter
             context.singleNozzleFlow = hardware.legacyNozzleDiameter == nil ? StudioStoragePrintPlan.flowCode(hardware.nozzles.first?.flowName) : nil
         }
-        context.otherPrintBlocks = otherPrintBlocker()
+        context.otherPrintBlocks = otherPrintBlocker(device)
         return context
     }
 
@@ -1642,8 +1669,9 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     }
 
     func startPrint(_ item: StudioStorageItem, plateIndex: Int, choices: [Int: String], device: StudioDeviceStore,
-                    hotends: StudioStorageHotendSelection? = nil, preSkip: [StudioSkipObject] = []) async {
-        guard printJob?.blocks != true else { return }
+                    hotends: StudioStorageHotendSelection? = nil, preSkip: [StudioSkipObject] = [],
+                    options: StudioStoragePrintOptions = .init()) async {
+        guard let printerKey = Self.printerKey(device), jobs[printerKey]?.blocks != true else { return }
         let admittedAt = Date()
         let optedInAtTap = usage.enabled
         guard let plate = downloads[item.path]?.info?.plates.first(where: { $0.index == plateIndex }) else {
@@ -1668,7 +1696,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
               reviewed == hotendReview(item, plate: current, device: device, filaments: plan.filaments) else {
             notice = Notice(text: "The hotends or loaded filaments changed while checking the file. Review the assignments again.", isError: true); return
         }
-        guard plan.canPrint, printJob?.blocks != true else {
+        guard plan.canPrint, jobs[printerKey]?.blocks != true, admission.printerSHA256 == printerKey else {
             notice = Notice(text: plan.problems.first ?? "The print couldn't be started.", isError: true); return
         }
         let id = UUID()
@@ -1683,7 +1711,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
             printHistoryIssue = StudioStoragePrintHistory.unavailable
             notice = Notice(text: StudioStoragePrintHistory.unavailable, isError: true); return
         }
-        printJob = pending
+        jobs[printerKey] = pending
         let baseline = StudioLANStartWatch.Report(device.snapshot)
         if optedInAtTap && usage.enabled {
             pendingPrintUsage = (id, admittedAt, device.storedPrintRoute)
@@ -1696,7 +1724,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         // The durable sending record now exists. This is the sole submission;
         // a later launch restores uncertainty and cannot replay this command.
         do {
-            let reply = try await device.sendControlCommand(StudioStorageCommand.projectFile(plan, printerModel: device.projectPrinterModel),
+            let reply = try await device.sendControlCommand(StudioStorageCommand.projectFile(plan, printerModel: device.projectPrinterModel, options: options),
                                                             envelope: "print", timeout: 20)
             guard (reply["result"] as? String)?.lowercased() == "success" else {
                 updateJob(id, .uncertain, "The printer's answer wasn't a clear yes. Check the printer's screen; Polyform Slicer won't resend it.")
@@ -1725,10 +1753,10 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     }
 
     private func updateJob(_ id: UUID, _ state: StudioStoragePrintJob.State, _ detail: String?, matchedFailure: Bool = false) {
-        guard printJob?.id == id else { return }
-        printJob?.state = state; printJob?.detail = detail
-        if let printJob {
-            do { try printHistory.update(printJob) }
+        guard let key = jobKey(id) else { return }
+        jobs[key]?.state = state; jobs[key]?.detail = detail
+        if let job = jobs[key] {
+            do { try printHistory.update(job) }
             catch { printHistoryIssue = StudioStoragePrintHistory.unavailable }
         }
         guard let pending = pendingPrintUsage, pending.id == id else { return }
@@ -1760,13 +1788,14 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     /// command went to count, and only a gcode_file naming exactly this file.
     private func watch(_ id: UUID, path: PrinterStoragePath, taskName: String, baseline: StudioLANStartWatch.Report,
                        binding: StudioStoragePrintBinding, device: StudioDeviceStore) {
-        watchTask?.cancel()
+        watchTasks[id]?.cancel()
         let marker = path.relativePath
-        watchTask = Task { [weak self, weak device] in
+        watchTasks[id] = Task { [weak self, weak device] in
+            defer { Task { @MainActor [weak self] in self?.watchTasks[id] = nil } }
             var watch = StudioLANStartWatch(marker: marker, taskName: taskName, baseline: baseline)
             for _ in 0..<(25 * 60) {
                 try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, let self, let device, self.printJob?.id == id else { return }
+                guard !Task.isCancelled, let self, let device, self.jobKey(id) != nil else { return }
                 guard device.endpoint.map({ StudioRemotePrintPolicy.printerSerialSHA256($0.serial) }) == binding.printerSHA256 else {
                     self.updateJob(id, .uncertain, "Polyform Slicer switched to another printer, so it can't see whether this print started. Check the printer's screen; Polyform Slicer won't resend it.")
                     return
@@ -1778,7 +1807,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
                     // LOCAL (PadSlice): a printer running a 3MF reports the plate inside it
                     // ("plate_1.gcode", P2S) with the task name in subtask_name, so the watch
                     // never saw this file start and blocked Files printing for 25 minutes.
-                    let plate = self.printJob?.plateIndex ?? 0
+                    let plate = self.jobKey(id).flatMap { self.jobs[$0]?.plateIndex } ?? 0
                     let plateFile = reported == "plate_\(plate).gcode" || reported.hasSuffix("/plate_\(plate).gcode")
                     report.gcodeFile = Self.reportNamesFile(reported, path: path) || (plateFile && snapshot.jobName == taskName)
                         ? marker : ""
@@ -1804,9 +1833,9 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     }
 
     func acknowledgePrintJob() {
-        guard var job = printJob, job.state == .uncertain else { return }
+        guard let key = focusedPrinter, var job = jobs[key], job.state == .uncertain else { return }
         job.acknowledged = true
-        do { try printHistory.update(job); printJob = job }
+        do { try printHistory.update(job); jobs[key] = job }
         catch { printHistoryIssue = StudioStoragePrintHistory.unavailable }
     }
 
@@ -1814,7 +1843,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     /// from storage still blocking new ones, whatever its state. Claims nothing about the
     /// print and never resends it.
     func clearStuckPrintJobs() {
-        watchTask?.cancel(); watchTask = nil
+        watchTasks.values.forEach { $0.cancel() }; watchTasks = [:]
         var cleared = 0
         func settle(_ job: inout StudioStoragePrintJob) {
             if job.state == .sending || job.state == .accepted { job.state = .uncertain }
@@ -1824,18 +1853,20 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         for record in printHistory.records {
             guard var job = record.job, job.blocks else { continue }
             settle(&job); try? printHistory.update(job); cleared += 1
-            if printJob?.id == job.id { printJob = job }
+            if let key = jobKey(job.id) { jobs[key] = job }
         }
-        if var job = printJob, job.blocks { settle(&job); try? printHistory.update(job); printJob = job; cleared += 1 }
+        for (key, value) in jobs where value.blocks {
+            var job = value; settle(&job); try? printHistory.update(job); jobs[key] = job; cleared += 1
+        }
         StudioDiag.trace("stuck.clear", "storage jobs cleared=\(cleared)")
     }
 
     func dismissPrintJob() {
-        guard let job = printJob, !job.blocks else { return }
+        guard let key = focusedPrinter, let job = jobs[key], !job.blocks else { return }
         do { try printHistory.update(job, dismissed: true) }
         catch { printHistoryIssue = StudioStoragePrintHistory.unavailable; return }
-        watchTask?.cancel(); watchTask = nil
-        printJob = nil
+        watchTasks[job.id]?.cancel(); watchTasks[job.id] = nil
+        jobs[key] = nil
     }
 
     nonisolated private static func isCancellation(_ error: Error) -> Bool {
@@ -2154,6 +2185,8 @@ struct StudioStoragePage: View {
                 openRequestedTab()
             }
         }
+        // LOCAL (PadSlice): the Files page shows this printer's own print from storage.
+        .onChange(of: device.endpoint, initial: true) { store.focus(device) }
         .onChange(of: requestedTab.wrappedValue) { openRequestedTab() }
         .onChange(of: store.isBusy) { _, busy in if !busy { openRequestedTab() } }
         .onDisappear { requestedTab.wrappedValue = nil; store.disappeared() }
@@ -3049,6 +3082,9 @@ private struct StudioStoragePrintReview: View {
     @State private var task: Task<Void, Never>?
     /// LOCAL: objects to skip once the printer starts printing (identify_id).
     @State private var preSkip: Set<Int> = []
+    /// LOCAL: bed leveling, flow calibration and timelapse for this print.
+    @State private var options = StudioStoragePrintOptions()
+    @State private var optionsLoaded = false
     @ScaledMetric(relativeTo: .footnote) private var labelSize: CGFloat = 13
     private var labelFont: Font { .system(size: labelSize) }
 
@@ -3074,8 +3110,7 @@ private struct StudioStoragePrintReview: View {
                     }
                     filamentMapping(plan)
                     skipSection()
-                    Text("Bed leveling: Auto · Flow dynamics calibration: Auto" + (plan.twoNozzles ? " · Nozzle offset calibration: Auto" : "") + " · Timelapse: Off")
-                        .font(labelFont).foregroundStyle(StudioColor.textSecondary)
+                    optionsSection(plan)
                     Label("The printer will heat and move as soon as it accepts the job. Check that the build plate is clear and the plate type matches the file.",
                           systemImage: "exclamationmark.triangle")
                         .font(labelFont).fixedSize(horizontal: false, vertical: true)
@@ -3117,7 +3152,7 @@ private struct StudioStoragePrintReview: View {
                         task = Task {
                             let skipped = store.skipCatalog(item, plate: plate.index)?.objects.filter { preSkip.contains($0.id) } ?? []
                             await store.startPrint(item, plateIndex: plate.index, choices: choices, device: device, hotends: hotends,
-                                                   preSkip: skipped)
+                                                   preSkip: skipped, options: options)
                             sending = false
                             close()
                         }
@@ -3145,6 +3180,51 @@ private struct StudioStoragePrintReview: View {
 
     private func keepPrinterReportFresh() async {
         await StudioStorageFreshReport.keep(device: device) { sending }
+    }
+
+    /// LOCAL (PadSlice): the Print sheet's options for a file already on the printer.
+    @ViewBuilder private func optionsSection(_ plan: StudioStoragePrintPlan) -> some View {
+        let offersFlow = StudioStorageCommand.flowCalibration(printerModel: device.projectPrinterModel) != 0
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Print options").font(.subheadline.weight(.semibold))
+            optionPicker("Bed leveling", "Probe the plate before printing.", value: $options.bedLeveling, id: "storage.print.option.bedLeveling")
+            if offersFlow {
+                optionPicker("Flow dynamics calibration", "The printer tunes how these filaments flow before it starts.",
+                             value: $options.flowCalibration, id: "storage.print.option.flowCalibration")
+            }
+            Toggle(isOn: $options.timelapse) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Timelapse").font(labelFont.weight(.semibold))
+                    Text("Record a video of the print.").font(labelFont).foregroundStyle(StudioColor.textSecondary)
+                }
+            }
+            .tint(StudioColor.accent)
+            .accessibilityIdentifier("storage.print.option.timelapse")
+            if plan.twoNozzles {
+                Text("Nozzle offset calibration: Auto").font(labelFont).foregroundStyle(StudioColor.textSecondary)
+            }
+        }
+        .disabled(sending)
+        .onAppear {
+            guard !optionsLoaded else { return }
+            options = StudioStoragePrintOptions.load(device); optionsLoaded = true
+        }
+        .onChange(of: options) { _, value in if optionsLoaded { value.save(device) } }
+    }
+
+    private func optionPicker(_ title: String, _ detail: String, value: Binding<Int>, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(title).font(labelFont.weight(.semibold))
+                Spacer()
+                Picker(title, selection: value) {
+                    ForEach([2, 1, 0], id: \.self) { Text(StudioStoragePrintOptions.title($0)).tag($0) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier(id)
+            }
+            Text(detail).font(labelFont).foregroundStyle(StudioColor.textSecondary).fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     /// LOCAL (PadSlice): pick objects to leave out. The printer accepts a skip
@@ -3585,4 +3665,29 @@ enum StudioStorageFreshReport {
             try? await Task.sleep(for: .seconds(2))
         }
     }
+}
+
+/// LOCAL (PadSlice): Review print's options for a file on printer storage, in Bambu's encoding
+/// (0 off, 1 on, 2 auto), remembered per printer model like the Print sheet's.
+struct StudioStoragePrintOptions: Equatable {
+    var bedLeveling = 2
+    var flowCalibration = 2
+    var timelapse = false
+
+    @MainActor static func key(_ device: StudioDeviceStore) -> String {
+        "storage.print.options." + (device.projectPrinterModel ?? device.snapshot?.printerModel ?? "printer")
+    }
+    @MainActor static func load(_ device: StudioDeviceStore) -> Self {
+        var value = Self()
+        guard let saved = UserDefaults.standard.dictionary(forKey: key(device)) as? [String: Int] else { return value }
+        if let v = saved["bedLeveling"], (0...2).contains(v) { value.bedLeveling = v }
+        if let v = saved["flowCalibration"], (0...2).contains(v) { value.flowCalibration = v }
+        value.timelapse = saved["timelapse"] == 1
+        return value
+    }
+    @MainActor func save(_ device: StudioDeviceStore) {
+        UserDefaults.standard.set(["bedLeveling": bedLeveling, "flowCalibration": flowCalibration, "timelapse": timelapse ? 1 : 0],
+                                  forKey: Self.key(device))
+    }
+    static func title(_ value: Int) -> String { value == 2 ? "Auto" : value == 1 ? "On" : "Off" }
 }

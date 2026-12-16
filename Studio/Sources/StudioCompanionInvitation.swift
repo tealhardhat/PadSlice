@@ -123,7 +123,7 @@ import SwiftUI
         printer.fastPhoneRecoveryIsActive() && link.camera.phase == .live && link.cameraAvailable &&
             !link.camera.capturingAwayStill && link.attempt == nil && link.taskControlAttempt?.isUnresolved != true &&
             link.lampAcknowledgmentPending == nil && link.printAcknowledgmentPending == nil &&
-            link.jobObservationID == nil && StudioStorageStore.shared.printJob?.blocks != true
+            link.jobObservationID == nil && StudioStorageStore.shared.blockingJobs.isEmpty
     }
 
     /// A lost connection alone need not suppress information. Retained

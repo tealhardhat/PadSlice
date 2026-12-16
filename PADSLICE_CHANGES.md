@@ -24,11 +24,14 @@ Focus: changes here are heavily focused on the Bambu Lab P1S and P2S with the AM
 - P1S: reprinting works (its file server needs "/name" instead of "./name").
 - Review print keeps a current printer report, so it no longer blocks with "Waiting for a current printer report".
 - A started print is recognized when the printer reports `plate_N.gcode` and the task name, so it no longer blocks new prints for 25 minutes.
+- Each printer has its own print-from-storage record, so a print still starting on one printer no longer blocks Files printing on another.
+- Review print has print options: bed leveling and flow dynamics calibration (Auto, On, Off; flow hidden on the P1P/P1S) and timelapse, remembered per printer model.
 - The Printer screen shows an "I checked the printer" bar that clears any print record still blocking new prints (records only; nothing is resent).
 
 ### Skip objects
 - Skip objects during a print, by name, with the plate picture, for prints PadSlice started.
 - "Read parts from the printer" reads the object list from the printer's copy of the file for prints started elsewhere.
+- Objects chosen before printing are saved per printer, so a restart before the skip is sent doesn't lose them (only while that printer is still busy).
 - Objects can be chosen on Review print before printing. PadSlice skips them as soon as the print starts, and once more at layer 2 if the printer hasn't confirmed.
 
 ### P1-series and other local printers

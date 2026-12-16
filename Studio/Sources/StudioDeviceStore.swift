@@ -165,15 +165,59 @@ import PrinterFileTransfer
     /// them skipped 30 s later, they are sent once more at layer 2 of this print (OpenBu
     /// sends skips from layer 2). Layer numbers count only when a report names them after
     /// the first send: a delta keeps the previous print's last layer until it changes.
-    struct PreSkip: Equatable {
+    struct PreSkip: Equatable, Codable {
         let taskName: String
         let plate: Int
         let objects: [StudioSkipObject]
         let createdAt: Date
         var firstSentUptime: TimeInterval? = nil
         var retriedUptime: TimeInterval? = nil
+        /// Restored after PadSlice restarted (uptimes then restart from the restore).
+        var restored = false
     }
-    private(set) var pendingPreSkip: PreSkip?
+    /// LOCAL (PadSlice): saved per printer, so a restart or reinstall before the print starts
+    /// doesn't lose the choice. Restored on this printer's first report after launch.
+    private(set) var pendingPreSkip: PreSkip? {
+        didSet { if oldValue != pendingPreSkip { savePreSkip() } }
+    }
+    private var preSkipRestoreChecked: String?
+    private static let preSkipDefaultsKey = "padslice.pendingPreSkip"
+    private var preSkipPrinterKey: String? { endpoint.map { StudioRemotePrintPolicy.printerSerialSHA256($0.serial) } }
+    private func savePreSkip() {
+        guard let key = preSkipPrinterKey else { return }
+        var saved = UserDefaults.standard.dictionary(forKey: Self.preSkipDefaultsKey) as? [String: Data] ?? [:]
+        if let pendingPreSkip, let data = try? JSONEncoder().encode(pendingPreSkip) { saved[key] = data } else { saved[key] = nil }
+        UserDefaults.standard.set(saved, forKey: Self.preSkipDefaultsKey)
+    }
+    private func restorePreSkipIfSaved() {
+        guard let key = preSkipPrinterKey, preSkipRestoreChecked != key else { return }
+        preSkipRestoreChecked = key
+        guard pendingPreSkip == nil,
+              let data = (UserDefaults.standard.dictionary(forKey: Self.preSkipDefaultsKey) as? [String: Data])?[key],
+              var saved = try? JSONDecoder().decode(PreSkip.self, from: data) else { return }
+        guard Date().timeIntervalSince(saved.createdAt) < 6 * 3600 else { savePreSkipCleared(key); return }
+        // Only while this printer is busy: after the print ended, a later reprint of the
+        // same file must not inherit these skips.
+        let state = (snapshot?.state ?? "").uppercased()
+        if state.isEmpty { preSkipRestoreChecked = nil; return } // decide on a report that names the state
+        guard ["PREPARE", "SLICING", "RUNNING", "PAUSE"].contains(state) else {
+            StudioDiag.trace("skipObjects.pre", "saved skip for \(saved.taskName) dropped: printer is \(state.isEmpty ? "unknown" : state)")
+            savePreSkipCleared(key); return
+        }
+        // Uptimes from the previous launch mean nothing now: a skip sent before the restart
+        // counts as sent now, so the layer-2 retry still applies.
+        if saved.firstSentUptime != nil { saved.firstSentUptime = uptime() }
+        saved.retriedUptime = saved.retriedUptime.map { _ in uptime() }
+        saved.restored = true
+        pendingPreSkip = saved; preSkipLayer = nil
+        preSkipStatus = "Will skip " + names(saved) + " (restored after PadSlice restarted). Keep PadSlice open until this says Skipped."
+        StudioDiag.trace("skipObjects.pre", "restored after restart task=\(saved.taskName) plate=\(saved.plate) ids=\(saved.objects.map(\.id)) sent=\(saved.firstSentUptime != nil)")
+    }
+    private func savePreSkipCleared(_ key: String) {
+        var saved = UserDefaults.standard.dictionary(forKey: Self.preSkipDefaultsKey) as? [String: Data] ?? [:]
+        saved[key] = nil
+        UserDefaults.standard.set(saved, forKey: Self.preSkipDefaultsKey)
+    }
     @Published private(set) var preSkipStatus: String?
     /// layer_num as reported after the first send (this print's own layer).
     private var preSkipLayer: Int?
@@ -2441,6 +2485,7 @@ import PrinterFileTransfer
         }
         // LOCAL: what each printer says is loaded in its nozzle(s), logged when it changes.
         traceLoadedFilament()
+        restorePreSkipIfSaved()
         // LOCAL: after this report's freshness is settled.
         if pendingPreSkip != nil {
             observePreSkipLayer(report.tree?["print"]?.object)
