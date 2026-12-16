@@ -33,7 +33,7 @@ enum StudioTheme {
 /// `textSecondary`, warningForeground → `warning`, errorForeground → `dangerText`,
 /// card → `surface`, field / raised / secondarySurface → `raised`, chrome → `window`.
 enum StudioPalette {
-    /// The primary action's green fill (#00AE42); text on it is `StudioColor.onAccent`.
+    /// The primary action's green fill (#22C55E); text on it is `StudioColor.onAccent`.
     static let accent = StudioColor.accentFill
     static let accentForegroundUIColor = StudioColor.uiColor(.accentText)
     /// Green text and glyphs. Calm design: only for the primary action and live progress.

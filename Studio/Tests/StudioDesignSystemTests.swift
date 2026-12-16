@@ -61,12 +61,12 @@ final class StudioDesignSystemTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(StudioContrast.ratio(.textMuted, on: .canvas, increasedContrast: increased), 4.5)
             XCTAssertGreaterThanOrEqual(StudioContrast.ratio(.iconOff, on: .surface, increasedContrast: increased), 3)
         }
-        // The primary orange uses a dark label for contrast.
+        // The primary green uses a dark label for contrast.
         XCTAssertGreaterThanOrEqual(StudioContrast.ratio(.onAccent, on: .accentFill, increasedContrast: false), 5.5)
         XCTAssertGreaterThanOrEqual(StudioContrast.ratio(.accentFill, on: .surface, increasedContrast: false), 3)
-        // White text on this orange fails the contrast check.
-        let brandOrange = StudioColor.uiColor(hex: 0xFF8100)
-        XCTAssertLessThan(StudioContrast.ratio(.white, on: brandOrange), 3)
+        // White text on this green fails the contrast check.
+        let brandGreen = StudioColor.uiColor(hex: 0x22C55E)
+        XCTAssertLessThan(StudioContrast.ratio(.white, on: brandGreen), 3)
     }
 
     @MainActor
@@ -75,10 +75,10 @@ final class StudioDesignSystemTests: XCTestCase {
             let c = StudioContrast.components(color)
             return UInt32((c.red * 255).rounded()) << 16 | UInt32((c.green * 255).rounded()) << 8 | UInt32((c.blue * 255).rounded())
         }
-        XCTAssertEqual(hex(StudioColor.resolved(.accentFill, increasedContrast: false)), 0xFF8100)
-        XCTAssertEqual(hex(StudioColor.resolved(.accentFill, increasedContrast: true)), 0xFFAD62)
-        XCTAssertEqual(hex(StudioColor.resolved(.onAccent, increasedContrast: false)), 0x211008)
-        XCTAssertEqual(hex(StudioColor.resolved(.accent, increasedContrast: false)), 0xFF8100)
+        XCTAssertEqual(hex(StudioColor.resolved(.accentFill, increasedContrast: false)), 0x22C55E)
+        XCTAssertEqual(hex(StudioColor.resolved(.accentFill, increasedContrast: true)), 0x4ADE80)
+        XCTAssertEqual(hex(StudioColor.resolved(.onAccent, increasedContrast: false)), 0x06210F)
+        XCTAssertEqual(hex(StudioColor.resolved(.accent, increasedContrast: false)), 0x22C55E)
         XCTAssertEqual(hex(StudioColor.resolved(.textPrimary, increasedContrast: true)), 0xFFFFFF)
         XCTAssertEqual(StudioContrast.components(StudioColor.resolved(.panel, increasedContrast: false)).alpha, 0.94, accuracy: 0.001)
         XCTAssertEqual(StudioContrast.components(StudioColor.resolved(.panel, increasedContrast: true)).alpha, 1, accuracy: 0.001)
@@ -98,16 +98,16 @@ final class StudioDesignSystemTests: XCTestCase {
             traits.userInterfaceStyle = .dark
             traits.accessibilityContrast = .normal
         }
-        XCTAssertEqual(hex(UIColor(StudioPalette.accent).resolvedColor(with: traits)), 0xFF8100)
-        XCTAssertEqual(hex(StudioPalette.accentForegroundUIColor.resolvedColor(with: traits)), 0xFFAD62)
-        XCTAssertEqual(hex(UIColor(StudioPalette.accentOnCard).resolvedColor(with: traits)), 0xFF8100)
+        XCTAssertEqual(hex(UIColor(StudioPalette.accent).resolvedColor(with: traits)), 0x22C55E)
+        XCTAssertEqual(hex(StudioPalette.accentForegroundUIColor.resolvedColor(with: traits)), 0x86EFAC)
+        XCTAssertEqual(hex(UIColor(StudioPalette.accentOnCard).resolvedColor(with: traits)), 0x22C55E)
         XCTAssertEqual(hex(UIColor(StudioPalette.mutedText).resolvedColor(with: traits)), 0xA1A1A8, "No more bluish muted text")
         XCTAssertEqual(hex(UIColor(StudioPalette.chrome).resolvedColor(with: traits)), 0x141518)
         XCTAssertEqual(hex(UIColor(StudioPalette.card).resolvedColor(with: traits)), 0x222327)
         let phone = traits.modifyingTraits { @MainActor in $0.userInterfaceIdiom = .phone }
         let pad = traits.modifyingTraits { @MainActor in $0.userInterfaceIdiom = .pad }
-        XCTAssertEqual(hex(StudioColor.uiColor(.accentFill).resolvedColor(with: phone)), 0xDDA077)
-        XCTAssertEqual(hex(StudioColor.uiColor(.accentFill).resolvedColor(with: pad)), 0xFF8100)
+        XCTAssertEqual(hex(StudioColor.uiColor(.accentFill).resolvedColor(with: phone)), 0x6ECF91)
+        XCTAssertEqual(hex(StudioColor.uiColor(.accentFill).resolvedColor(with: pad)), 0x22C55E)
         XCTAssertEqual(hex(StudioColor.uiColor(.success).resolvedColor(with: phone)),
                        hex(StudioColor.uiColor(.success).resolvedColor(with: pad)))
     }

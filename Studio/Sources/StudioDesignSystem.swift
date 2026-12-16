@@ -13,7 +13,7 @@ import UIKit
 ///
 /// Calm redesign (docs/specs/calm-redesign.md "Tokens"): one ground (#141518)
 /// for `window`, `app`, `topBar` and `canvas`; text levels primary #F2F2F4,
-/// value #D1D1D6, secondary #A1A1A8, tertiary #9A9AA2; orange for brand actions and selection. Printer status keeps semantic colors.
+/// value #D1D1D6, secondary #A1A1A8, tertiary #9A9AA2; green for brand actions and selection. Printer status keeps semantic colors.
 enum StudioColor {
     enum Token: String, CaseIterable {
         case window, app, topBar, surface, surfaceHeader, raised, control, canvas, panel, chrome
@@ -70,13 +70,13 @@ enum StudioColor {
         case .iconOff: return Value(normal: 0x7A7A84, increased: 0xA8A8B0)
         /// A selected row (object list, plate, slot): white 9 %, not green.
         case .selectedRow: return Value(normal: 0xFFFFFF, increased: 0xFFFFFF, opacity: 0.09, increasedOpacity: 0.16)
-        case .accent: return Value(normal: 0xFF8100, increased: 0xFFAD62)
+        case .accent: return Value(normal: 0x22C55E, increased: 0x4ADE80)
         /// The one primary action (Slice plate, Print), under `onAccent` text.
-        case .accentFill: return Value(normal: 0xFF8100, increased: 0xFFAD62)
-        case .accentFillPressed: return Value(normal: 0xE16D00, increased: 0xFF9A40)
-        case .accentText: return Value(normal: 0xFFAD62, increased: 0xFFD2AD)
-        case .accentIcon: return Value(normal: 0xFF910F, increased: 0xFFAD62)
-        case .accentSurface: return Value(normal: 0x3B2B20, increased: 0x3B2B20)
+        case .accentFill: return Value(normal: 0x22C55E, increased: 0x4ADE80)
+        case .accentFillPressed: return Value(normal: 0x16A34A, increased: 0x22C55E)
+        case .accentText: return Value(normal: 0x86EFAC, increased: 0xBBF7D0)
+        case .accentIcon: return Value(normal: 0x4ADE80, increased: 0x86EFAC)
+        case .accentSurface: return Value(normal: 0x1A2E22, increased: 0x1A2E22)
         case .successSurface: return Value(normal: 0x1E3A28, increased: 0x1E3A28)
         case .successText: return Value(normal: 0x9BE6B4, increased: 0xC8F2D6)
         case .success: return Value(normal: 0x30D158, increased: 0x4CE070)
@@ -94,7 +94,7 @@ enum StudioColor {
         case .chipLightText: return Value(normal: 0x1A1A1D, increased: 0x1A1A1D)
         case .chipDark: return Value(normal: 0x1C1C1E, increased: 0x1C1C1E)
         case .chipDarkBorder: return Value(normal: 0x7A7A82, increased: 0xA8A8B0)
-        case .onAccent: return Value(normal: 0x211008, increased: 0x000000)
+        case .onAccent: return Value(normal: 0x06210F, increased: 0x000000)
         /// White text on `dangerFill`.
         case .onDanger: return Value(normal: 0xFFFFFF, increased: 0xFFFFFF)
         case .segmentSelected: return Value(normal: 0xF2F2F4, increased: 0xFFFFFF)
@@ -118,12 +118,12 @@ enum StudioColor {
         case .textDisabled: return Value(normal: 0x858A93, increased: 0x686E78)
         case .iconOff: return Value(normal: 0x686E78, increased: 0x3B4049)
         case .selectedRow: return Value(normal: 0xE0E4E9, increased: 0xCDD3DC)
-        case .accent: return Value(normal: 0xA74200, increased: 0x743000)
-        case .accentFill: return Value(normal: 0xE36A00, increased: 0xE36A00)
-        case .accentFillPressed: return Value(normal: 0xCA5900, increased: 0xCA5900)
-        case .accentText, .accentIcon: return Value(normal: 0x9D3C00, increased: 0x743000)
+        case .accent: return Value(normal: 0x15803D, increased: 0x14532D)
+        case .accentFill: return Value(normal: 0x16A34A, increased: 0x16A34A)
+        case .accentFillPressed: return Value(normal: 0x1A9A49, increased: 0x1A9A49)
+        case .accentText, .accentIcon: return Value(normal: 0x166534, increased: 0x14532D)
         case .successText, .success: return Value(normal: 0x00712E, increased: 0x005321)
-        case .accentSurface: return Value(normal: 0xFFEDE0, increased: 0xFFE2CD)
+        case .accentSurface: return Value(normal: 0xDCFCE7, increased: 0xBBF7D0)
         case .successSurface: return Value(normal: 0xE0F2E6, increased: 0xD5EBDD)
         case .modified, .warning: return Value(normal: 0x945200, increased: 0x713C00)
         case .danger, .dangerText, .liveDot: return Value(normal: 0xB52420, increased: 0x8F1613)
@@ -158,14 +158,14 @@ enum StudioColor {
 
     private static func phoneAccent(_ token: Token, light: Bool) -> Value? {
         switch token {
-        case .accentFill: return Value(normal: 0xDDA077, increased: 0xEDAD83)
-        case .accentFillPressed: return Value(normal: 0xC58963, increased: 0xDDA077)
+        case .accentFill: return Value(normal: 0x6ECF91, increased: 0x86DCA6)
+        case .accentFillPressed: return Value(normal: 0x57B87A, increased: 0x6ECF91)
         case .accent, .accentIcon, .accentText:
-            return light ? Value(normal: 0x854B2C, increased: 0x673719)
-                         : Value(normal: 0xDDA077, increased: 0xF4C5A4)
+            return light ? Value(normal: 0x2E6B45, increased: 0x1D4D30)
+                         : Value(normal: 0x6ECF91, increased: 0xA6E8BE)
         case .accentSurface:
-            return light ? Value(normal: 0xF4E6DB, increased: 0xEEDCCE)
-                         : Value(normal: 0x302922, increased: 0x3B2D23)
+            return light ? Value(normal: 0xDFF1E5, increased: 0xD0EAD9)
+                         : Value(normal: 0x1F2B24, increased: 0x253A2D)
         default: return nil
         }
     }
@@ -241,7 +241,7 @@ enum StudioColor {
     static let chipLightText = color(.chipLightText)
     static let chipDark = color(.chipDark)
     static let chipDarkBorder = color(.chipDarkBorder)
-    /// Dark text on `accentFill` (#06210F, 5.8 : 1).
+    /// Dark text on `accentFill` (#06210F, 7.5 : 1).
     static let onAccent = color(.onAccent)
     static let onDanger = color(.onDanger)
     static let segmentSelected = color(.segmentSelected)
@@ -787,7 +787,7 @@ private struct StudioCapsuleButtonBody: View {
 }
 
 extension ButtonStyle where Self == StudioCapsuleButtonStyle {
-    /// The one primary action: orange capsule, dark text.
+    /// The one primary action: green capsule, dark text.
     static var studioPrimary: StudioCapsuleButtonStyle { StudioCapsuleButtonStyle(kind: .primary) }
     /// A neutral capsule (Cancel, Done, Connect…).
     static var studioSecondary: StudioCapsuleButtonStyle { StudioCapsuleButtonStyle(kind: .secondary) }
@@ -2162,7 +2162,7 @@ struct StudioSegmented<Value: Hashable>: View {
     private func segment(_ value: Value, label: String) -> some View {
         let selected = value == selection
         let reason = isEnabledFor(value) ? nil : (reasonFor(value) ?? "Not available")
-        // Calm redesign: selections are light pills; orange is kept for primary actions.
+        // Calm redesign: selections are light pills; green is kept for primary actions.
         let fill: Color = selected ? StudioColor.segmentSelected : .clear
         // A disabled selected segment still identifies the current value.
         // Keep its dark label readable against the light selected pill.
