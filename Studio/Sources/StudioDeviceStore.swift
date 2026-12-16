@@ -184,7 +184,10 @@ import PrinterFileTransfer
             pendingPreSkip = nil; preSkipStatus = nil; return
         }
         guard let context = skipObjectsContext, context.task.state == "RUNNING",
-              context.subtaskName == pending.taskName, context.plate == pending.plate else { return }
+              context.subtaskName == pending.taskName, context.plate == pending.plate else {
+            StudioDiag.log("skipObjects.pre.wait", "phase=\(phase) sub=\(skipObjectsContext?.subtaskName ?? "nil") plate=\(skipObjectsContext.map { String($0.plate) } ?? "nil") why=\(skipObjectsWhy)")
+            return
+        }
         pendingPreSkip = nil
         StudioDiag.trace("skipObjects.pre", "printing started; sending ids=\(pending.objects.map(\.id))")
         Task { @MainActor [weak self] in
@@ -2264,20 +2267,35 @@ import PrinterFileTransfer
             taskTracker.consume(job, session: generation,
                 serialSHA256: serialSHA256(endpoint.serial), receivedAt: receipt.receivedAt,
                 receivedUptime: receipt.receivedUptime, unnumberedLANPrinter: unnumbered)
+            // LOCAL: P1-series LAN printers send only deltas between full reports (at most one
+            // per 5 min), so the current print's identity expired 15 s after each one: Skip
+            // objects and the pre-chosen skip never saw a current print. A delta with no job
+            // fields, while the merged state still matches, renews it (as Stop's tracker does).
+            if unnumbered, job == nil, rawPrint["msg"]?.integer == 1, let old = taskTracker.task,
+               let state = result.mergedPrint?["gcode_state"]?.text, state == old.state {
+                let renewed = taskTracker.renew(session: generation, serialSHA256: serialSHA256(endpoint.serial), state: state,
+                                                receivedAt: receipt.receivedAt, receivedUptime: receipt.receivedUptime, maxAge: 330)
+                StudioDiag.log("task.renew." + endpoint.displayName, renewed ? "renewed" : "not renewed (expired or older)")
+            }
         } else { taskTracker.reset() }
         if !h2cReceiptAccepted || taskTracker.task == nil { phoneAlert = nil }
         else if report.tree?["print"]?.object?["command"]?.text == "push_status", let update = result.update {
             observePhoneAlert(report: result.jobReport, raw: report.tree?["print"]?.object ?? [:],
                               snapshot: update.snapshot, received: receipt)
         }
+        // LOCAL: P1-series LAN deltas omit unchanged fields (plate, s_obj, fun), so read the
+        // merged report there; every other printer keeps reading the message itself.
+        let skipRoot: [String: PrinterJSON] = p1SeriesLAN && report.tree?["print"]?.object?["command"]?.text == "push_status"
+            ? (result.mergedPrint.map { ["print": .object($0)] } ?? report.tree ?? [:]) : report.tree ?? [:]
         let skip = h2cReceiptAccepted
-            ? StudioSkipObjectsContext.updated(skipObjectsObservation, root: report.tree ?? [:],
+            ? StudioSkipObjectsContext.updated(skipObjectsObservation, root: skipRoot,
                                                task: taskTracker.task, receipt: receipt) : nil
+        if p1SeriesLAN, let endpoint { StudioDiag.log("skipObjects.note." + endpoint.displayName, StudioSkipObjectsContext.lastNote) }
         // Published only when it differs: an unchanged report re-renders no observer.
         if skip != skipObjectsObservation { skipObjectsObservation = skip }
-        if pendingPreSkip != nil { firePreSkipIfReady() }
         recordTrace(report: result.jobReport, receipt: receipt)
-        if result.acceptedStatusUpdate && result.hasFullStatus {
+        // LOCAL: a P1-series LAN delta with content is a live status (see p1SeriesLAN).
+        if (result.acceptedStatusUpdate || (p1SeriesLAN && h2cReceiptAccepted && result.deltaHasContent)) && result.hasFullStatus {
             fleetConnectedReceipt = h2cReceiptAccepted ? receipt.receivedUptime : nil
             if h2cReceiptAccepted, sceneIsBackgrounded, result.h2cEvent?.report?.kind == .full,
                let boundary = backgroundBoundary, receipt.receivedUptime.isFinite,
@@ -2313,6 +2331,15 @@ import PrinterFileTransfer
             observeDryingCommands(report.tree, snapshot: snapshot, receipt: receipt,
                                   isFull: result.h2cEvent?.report?.kind == .full)
         }
+        // LOCAL: after this report's freshness is settled.
+        if pendingPreSkip != nil { firePreSkipIfReady() }
+    }
+
+    /// LOCAL (PadSlice): a P1P/P1S on the local network. Between full reports (rate-limited to
+    /// one per 5 minutes) these send only deltas, often without any reading the status filter
+    /// counts, so the store marked them "Status is out of date" mid-print and blocked controls.
+    private var p1SeriesLAN: Bool {
+        !connectionUsesRemoteAccess && ["C11", "C12"].contains(observedPrinterSyncInventory?.modelCode ?? "")
     }
 
     /// LOCAL: renames the saved printer. Only the display name changes; the address,
@@ -2811,6 +2838,9 @@ final class StudioPrinterReportPipeline: @unchecked Sendable {
         let jobReport: StudioPrinterJobReport?
         let activityStage: StudioPrinterActivity.StagePatch?
         let h2cEvent: StudioH2CTelemetryEvent?
+        /// LOCAL: see StudioPrinterTelemetryReducer.latestDeltaHasContent / latestMergedPrint.
+        var deltaHasContent = false
+        var mergedPrint: [String: PrinterJSON]? = nil
     }
     /// A message with a command reply's shape; its waiter receives `payload`.
     struct CommandReply: @unchecked Sendable {
@@ -2897,7 +2927,8 @@ final class StudioPrinterReportPipeline: @unchecked Sendable {
                 return Reduction(update: snapshot.map(Reduction.Update.init),
                     acceptedStatusUpdate: reducer.acceptedStatusUpdate, hasFullStatus: reducer.hasFullStatus,
                     jobReport: reducer.latestJobReport, activityStage: reducer.latestActivityStage,
-                    h2cEvent: reducer.latestH2CEvent)
+                    h2cEvent: reducer.latestH2CEvent,
+                    deltaHasContent: reducer.latestDeltaHasContent, mergedPrint: reducer.latestMergedPrint)
             }
         }
         let value = try? parsed.get()

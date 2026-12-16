@@ -588,8 +588,17 @@ struct StudioPrinterTelemetryReducer {
     /// capture a receipt and bind it to the authenticated transport session.
     /// This never comes from baseline/merged snapshot or grants authority.
     private(set) var latestH2CEvent: StudioH2CTelemetryEvent?
+    /// LOCAL (PadSlice): this message was a delta carrying any field besides
+    /// command/msg/sequence_id. P1-series printers send only such deltas
+    /// between rate-limited full reports; the device store counts them as a
+    /// live status for those printers.
+    private(set) var latestDeltaHasContent = false
+    /// LOCAL (PadSlice): the merged print object after this message (full
+    /// report plus later deltas), for readers that need fields a delta omits.
+    private(set) var latestMergedPrint: [String: PrinterJSON]?
 
     mutating func reset() {
+        latestDeltaHasContent = false; latestMergedPrint = nil
         baseline = nil
         amsDryingInterlocks = [:]
         versions = [:]
@@ -612,6 +621,7 @@ struct StudioPrinterTelemetryReducer {
         latestJobReport = nil
         latestActivityStage = nil
         latestH2CEvent = nil
+        latestDeltaHasContent = false; latestMergedPrint = nil
         let root = try parsed.get()
         let h2cFirmware = Self.h2cFirmware(root)
         var nextVersions = versions
@@ -681,6 +691,8 @@ struct StudioPrinterTelemetryReducer {
         latestActivityStage = .init(full: kind == 0, stageReported: report["stg_cur"] != nil,
             stage: report["stg_cur"]?.integer.flatMap { $0 >= 0 && $0 != 255 ? $0 : nil })
         baseline = next
+        latestMergedPrint = next
+        latestDeltaHasContent = kind == 1 && report.keys.contains { !["command", "msg", "sequence_id"].contains($0) }
         amsDryingInterlocks = dryingInterlocks
         hasFullStatus = true
         versions = nextVersions
