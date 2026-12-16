@@ -83,6 +83,10 @@ struct StudioFilamentSlotSheet: View {
     private var isRFID: Bool { tray?.isBrandFilament == true }
     private var extruderID: Int? { snapshot?.extruderID(for: slot) }
     private var side: String { extruderID == 1 ? "left" : "right" }
+    /// LOCAL (PadSlice): "the nozzle" on single-nozzle printers, else "the right/left nozzle".
+    private var nozzlePhrase: String { "the " + (snapshot.flatMap { s in extruderID.map { s.nozzleName($0) } } ?? side + " nozzle") }
+    private var singleNozzle: Bool { snapshot.map { $0.legacySingleNozzle || $0.extruders.count == 1 } ?? false }
+    private var hotendPhrase: String { singleNozzle ? "the hotend" : "the \(side) hotend" }
     private var availableChoices: [StudioFilamentChoice]? {
         choices?.filter { !$0.isUserPreset || snapshot?.supportsUserFilamentPresets == true }
     }
@@ -257,7 +261,7 @@ struct StudioFilamentSlotSheet: View {
                             HStack(spacing: 4) { ProgressView().controlSize(.mini); Text("Reading tag…") }
                                 .font(.caption2.weight(.semibold)).foregroundStyle(StudioColor.textSecondary)
                         }
-                        if inNozzle { badge("In the \(side) nozzle", systemImage: "arrow.down.to.line") }
+                        if inNozzle { badge("In " + nozzlePhrase, systemImage: "arrow.down.to.line") }
                     }
                 }
             }
@@ -585,7 +589,7 @@ struct StudioFilamentSlotSheet: View {
     /// AMSMaterialsSetting's "nozzle flow is not set" warning (F22). It doesn't block anything.
     private var nozzleNotice: String? {
         guard let snapshot, snapshot.nozzleFlowUnset(for: slot) else { return nil }
-        return "The nozzle type of the \(side) hotend isn't known, so flow dynamics can't be matched. Check the hotend on the printer."
+        return "The nozzle type of \(hotendPhrase) isn't known, so flow dynamics can't be matched. Check the hotend on the printer."
     }
     private var nozzleSizeUnknown: Bool {
         guard let extruderID, let snapshot else { return false }
@@ -611,7 +615,7 @@ struct StudioFilamentSlotSheet: View {
                     .disabled(flowPickerBlocked)
                 Text("In use: " + currentFlowText).font(.caption).foregroundStyle(StudioColor.textSecondary)
                 if nozzleNotice == nil, nozzleSizeUnknown {
-                    Text("Only Default can be chosen until the printer reports the \(side) hotend's nozzle size.")
+                    Text("Only Default can be chosen until the printer reports \(hotendPhrase)'s nozzle size.")
                         .font(.caption).foregroundStyle(StudioColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -682,13 +686,13 @@ struct StudioFilamentSlotSheet: View {
                         .accessibilityIdentifier("filament.slot.actionsUnavailable")
                 }
                 if extruderID != nil || snapshot?.hasFilamentTrackSwitch == true {
-                    actionRow(snapshot?.hasFilamentTrackSwitch == true ? "Choose a nozzle to load" : "Load into the \(side) nozzle", block: snapshot?.loadBlock(for: slot),
+                    actionRow(snapshot?.hasFilamentTrackSwitch == true ? "Choose a nozzle to load" : "Load into \(nozzlePhrase)", block: snapshot?.loadBlock(for: slot),
                               detail: "Heats the nozzle and feeds this filament into it.", button: "Load",
                               id: "filament.slot.load") {
                         if snapshot?.hasFilamentTrackSwitch == true { confirm(.load) } else { requestPhysical(.load) }
                     }
                     Divider()
-                    actionRow(extruderID == nil ? "Unload filament" : "Unload from the \(side) nozzle", block: snapshot?.unloadBlock(for: slot),
+                    actionRow(extruderID == nil ? "Unload filament" : "Unload from \(nozzlePhrase)", block: snapshot?.unloadBlock(for: slot),
                               detail: "Heats the nozzle, cuts the filament and pulls it back.", button: "Unload",
                               id: "filament.slot.unload") { requestPhysical(.unload) }
                 }
@@ -736,7 +740,7 @@ struct StudioFilamentSlotSheet: View {
     private var loadMessage: String {
         let target = loadTemperatures.target
         let heat = target > 0 ? "heats the nozzle to about \(target) °C" : "heats the nozzle"
-        let lead = "Load \(filamentName) from \(slotTitle) into the \(side) nozzle? The printer \(heat), "
+        let lead = "Load \(filamentName) from \(slotTitle) into \(nozzlePhrase)? The printer \(heat), "
         if slot.isExternal { return lead + "then feeds and purges the new filament. Follow any prompts on the printer's screen." }
         let full = extruderID.map { snapshot?.extruderHasFilament($0) == true } ?? false
         return lead + (full ? "cuts and pulls back the filament that is in it now, then pushes and purges the new filament."

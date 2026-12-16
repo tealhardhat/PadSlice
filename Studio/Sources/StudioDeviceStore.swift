@@ -233,6 +233,23 @@ import PrinterFileTransfer
         sendPreSkip(pending, context: context, retry: true)
     }
 
+    /// LOCAL (PadSlice) diagnostics: the raw loaded-filament fields (ams.tray_now/tray_tar,
+    /// device.extruder.info snow/info/star) and what the filament screen concludes from them.
+    private func traceLoadedFilament() {
+        guard let s = snapshot else { return }
+        let tree = s.reportTree
+        let ams = tree["ams"]?.object
+        let entries = tree["device"]?.object?["extruder"]?.object?["info"]?.array?.compactMap(\.object) ?? []
+        let raw = entries.map { e in
+            "id=\(e["id"]?.scalarText ?? "-") snow=\(e["snow"]?.scalarText ?? "-") info=\(e["info"]?.scalarText ?? "-") star=\(e["star"]?.scalarText ?? "-")"
+        }.joined(separator: "; ")
+        let concluded = [0, 1].map { "\($0):\(s.extruderHasFilament($0) ? "loaded" : "empty") \(s.loadedSlot(extruderID: $0).map { $0.name() } ?? "-")" }
+            .joined(separator: " ")
+        let printer = endpoint.map { String($0.serial.suffix(4)) } ?? "?"
+        StudioDiag.log("filament.loaded.\(printer)", "tray_now=\(ams?["tray_now"]?.scalarText ?? "-") tray_tar=\(ams?["tray_tar"]?.scalarText ?? "-") " +
+                       "extruders=\(s.extruders.count) [\(raw.isEmpty ? "no device.extruder" : raw)] legacy=\(s.legacySingleNozzle) -> \(concluded)")
+    }
+
     private func sendPreSkip(_ pending: PreSkip, context: StudioSkipObjectsContext, retry: Bool) {
         let layer = preSkipLayer
         StudioDiag.trace("skipObjects.pre", (retry ? "retry at layer \(layer.map(String.init) ?? "?")" : "print started") +
@@ -1408,7 +1425,12 @@ import PrinterFileTransfer
         catch StudioLANCommandError.notConnected {
             throw lastCommandDelivery == false ? StudioFilamentCommandError.notAcknowledged : StudioFilamentCommandError.connectionLost
         }
-        if let failure = StudioFilamentCommandError.refusal(reply) { throw failure }
+        if let failure = StudioFilamentCommandError.refusal(reply) {
+            // LOCAL diagnostics: the printer's whole refusal (err_code, reason, result).
+            StudioDiag.trace("command.refused", "\(reply["command"] ?? "?"): " +
+                             reply.filter { $0.key != "sequence_id" }.map { "\($0.key)=\($0.value)" }.sorted().joined(separator: " "))
+            throw failure
+        }
         return reply
     }
 
@@ -1657,7 +1679,16 @@ import PrinterFileTransfer
     /// Reads the printer's flow-dynamics table (read-only query).
     func refreshFlowProfiles() async throws {
         let version = currentSnapshot?.caliVersion
-        let reply = try await sendFilamentCommand(StudioFilamentCommand.fetchFlowProfiles(), timeout: 15)
+        let diameter = currentSnapshot?.nozzles.compactMap(\.diameter).first
+        let fields = StudioFilamentCommand.fetchFlowProfiles(nozzleDiameter: diameter)
+        let reply: [String: Any]
+        do { reply = try await sendFilamentCommand(fields, timeout: 15) }
+        catch {
+            // LOCAL diagnostics: what was asked and why the printer said no.
+            StudioDiag.trace("flowProfiles", "FAILED sent=\(fields) error=\(error.localizedDescription)")
+            throw error
+        }
+        StudioDiag.trace("flowProfiles", "ok sent=\(fields) profiles=\(StudioFlowProfile.parse(reply: reply)?.count.description ?? "unparsed") keys=\(reply.keys.sorted())")
         guard let profiles = StudioFlowProfile.parse(reply: reply) else { throw StudioFilamentCommandError.refused("The printer could not return its flow dynamics history.") }
         if flowProfiles != profiles { flowProfiles = profiles }
         if flowProfilesVersion != version { flowProfilesVersion = version }
@@ -2408,6 +2439,8 @@ import PrinterFileTransfer
             observeDryingCommands(report.tree, snapshot: snapshot, receipt: receipt,
                                   isFull: result.h2cEvent?.report?.kind == .full)
         }
+        // LOCAL: what each printer says is loaded in its nozzle(s), logged when it changes.
+        traceLoadedFilament()
         // LOCAL: after this report's freshness is settled.
         if pendingPreSkip != nil {
             observePreSkipLayer(report.tree?["print"]?.object)

@@ -272,6 +272,7 @@ extension StudioPrinterSnapshot {
 
     /// The extruder a slot feeds (AMS binding; external spools by side).
     func extruderID(for slot: StudioFilamentSlot) -> Int? {
+        if legacySingleNozzle { return 0 }
         if let side = slot.externalExtruderID { return side }
         if hasFilamentTrackSwitch {
             let loaded = [0, 1].filter { loadedSlot(extruderID: $0) == slot && extruderHasFilament($0) }
@@ -286,8 +287,28 @@ extension StudioPrinterSnapshot {
         return unit.trays.first { StudioFilamentSlot(unit: unit, tray: $0) == slot }
     }
 
+    /// LOCAL (PadSlice): single-nozzle printers on Bambu's older report (P1P/P1S, X1, A1) send
+    /// no device.extruder, so no snow/info: the loaded slot is ams.tray_now (255 none, 254 the
+    /// external spool, else AMS id × 4 + slot), as Bambu Studio reads it for them. Their one
+    /// nozzle is extruder 0. Upstream read only the newer fields, so these printers always
+    /// showed "Nothing is loaded from this slot" and could not unload.
+    var legacySingleNozzle: Bool {
+        extruders.count == 1 && extruders[0].id == nil && !hasFilamentTrackSwitch
+    }
+    var legacyLoadedSlot: StudioFilamentSlot? {
+        guard legacySingleNozzle, let now = reportTree["ams"]?.object?["tray_now"]?.nonnegativeInteger, now != 255 else { return nil }
+        if now == 254 { return StudioFilamentSlot(amsID: 255, slotID: 0) }
+        guard now < 64 else { return nil }
+        return StudioFilamentSlot(amsID: now / 4, slotID: now % 4)
+    }
+    /// "right nozzle", "left nozzle", or "nozzle" on a single-nozzle printer.
+    func nozzleName(_ extruder: Int) -> String {
+        legacySingleNozzle || extruders.count == 1 ? "nozzle" : Self.nozzleSide(extruder) + " nozzle"
+    }
+
     /// The slot an extruder is fed from now (snow), when known.
     func loadedSlot(extruderID: Int) -> StudioFilamentSlot? {
+        if legacySingleNozzle { return extruderID == 0 ? legacyLoadedSlot : nil }
         guard let extruder = extruder(extruderID), let current = extruder.currentAMS,
               let ams = Int(current.amsID), let tray = Int(current.trayID), tray != 255 else { return nil }
         if ams == 255 || ams == 254 { return StudioFilamentSlot(amsID: ams, slotID: 0) }
@@ -295,7 +316,8 @@ extension StudioPrinterSnapshot {
     }
 
     func extruderHasFilament(_ id: Int) -> Bool {
-        extruder(id).flatMap { $0.rawInfo }.flatMap { UInt64($0) }.map { ($0 >> 1) & 1 == 1 } == true
+        if legacySingleNozzle { return id == 0 && legacyLoadedSlot != nil }
+        return extruder(id).flatMap { $0.rawInfo }.flatMap { UInt64($0) }.map { ($0 >> 1) & 1 == 1 } == true
     }
 
     /// Why Load is unavailable for a slot, or nil when it can be offered.
@@ -324,7 +346,7 @@ extension StudioPrinterSnapshot {
         guard extruderHasFilament(extruder), loadedSlot(extruderID: extruder) == slot else {
             // Say what is loaded instead, so the owner knows which slot to unload.
             if extruderHasFilament(extruder), let other = loadedSlot(extruderID: extruder) {
-                return "\(other.name()) is loaded in the \(Self.nozzleSide(extruder)) nozzle, not this slot. Unload \(other.name()) instead."
+                return "\(other.name()) is loaded in the \(nozzleName(extruder)), not this slot. Unload \(other.name()) instead."
             }
             return "Nothing is loaded from this slot."
         }
@@ -393,11 +415,11 @@ extension StudioPrinterSnapshot {
         }
         if extruderHasFilament(extruder) {
             // Name the loaded slot: it may not be this one, and its own Unload is the fix.
-            let side = Self.nozzleSide(extruder)
+            let nozzle = nozzleName(extruder)
             if let loaded = loadedSlot(extruderID: extruder) {
-                return "\(loaded.name()) is loaded in the \(side) nozzle. Unload \(loaded.name()) first, then read this tag."
+                return "\(loaded.name()) is loaded in the \(nozzle). Unload \(loaded.name()) first, then read this tag."
             }
-            return "Filament is loaded in the \(side) nozzle. Unload it from the printer's screen, then read this tag."
+            return "Filament is loaded in the \(nozzle). Unload it from the printer's screen, then read this tag."
         }
         if tray(for: slot)?.isReading == true { return "The AMS is reading this spool now." }
         return nil
@@ -632,7 +654,13 @@ enum StudioFilamentCommand {
     }
 
     /// The whole flow-dynamics table (multi-extruder printers ask for it at once).
-    static func fetchFlowProfiles() -> [String: Any] { ["command": "extrusion_cali_get", "filament_id": ""] }
+    /// LOCAL (PadSlice): with the nozzle diameter as Bambu Studio sends it (to_string_nozzle_diameter,
+    /// "0.4"); the P1S and P2S refused the request without it.
+    static func fetchFlowProfiles(nozzleDiameter: Double? = nil) -> [String: Any] {
+        var fields: [String: Any] = ["command": "extrusion_cali_get", "filament_id": ""]
+        if let nozzleDiameter, nozzleDiameter > 0 { fields["nozzle_diameter"] = String(format: "%.1f", nozzleDiameter) }
+        return fields
+    }
 
     /// command_ams_change_filament(load). Temperatures are the midpoints of
     /// the loaded and target spools' ranges, -1 when unknown.
