@@ -349,7 +349,7 @@ struct StudioConnectionAddPrinter: View {
                 Image(systemName: "printer").font(.system(size: 20)).foregroundStyle(StudioColor.textSecondary)
                     .frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Bambu printer").font(.system(.body, weight: .medium)).foregroundStyle(StudioColor.textPrimary)
+                    Text(printer.modelName).font(.system(.body, weight: .medium)).foregroundStyle(StudioColor.textPrimary)
                     Text("Serial number ends in " + ending).studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
                 }
                 Spacer(minLength: StudioSpace.x8)
@@ -1169,7 +1169,7 @@ struct StudioConnectionAutomatic: View {
                 Image(systemName: "printer").font(.system(size: 20)).foregroundStyle(StudioColor.textSecondary)
                     .frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Bambu printer").font(.system(.body, weight: .medium)).foregroundStyle(StudioColor.textPrimary)
+                    Text(printer.modelName).font(.system(.body, weight: .medium)).foregroundStyle(StudioColor.textPrimary)
                     Text("Serial number ends in " + ending).studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
                 }
                 Spacer(minLength: StudioSpace.x8)
@@ -2142,7 +2142,7 @@ struct StudioConnectionManual: View {
                 Image(systemName: "printer").font(.system(size: 20)).foregroundStyle(StudioColor.textSecondary)
                     .frame(width: 28).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Bambu printer").font(.system(.body, weight: .medium)).foregroundStyle(StudioColor.textPrimary)
+                    Text(printer.modelName).font(.system(.body, weight: .medium)).foregroundStyle(StudioColor.textPrimary)
                     Text("Serial number ends in " + ending).studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
                 }
                 Spacer(minLength: StudioSpace.x8)

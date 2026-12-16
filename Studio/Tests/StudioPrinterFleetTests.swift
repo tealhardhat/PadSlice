@@ -227,6 +227,9 @@ import XCTest
         XCTAssertEqual(Set(finder.found.map(\.serial)), ["SERIALAAAA0001", "SERIALBBBB0001"])
         XCTAssertEqual(finder.found.count, 2, "One printer answering at two addresses is one printer")
         XCTAssertEqual(finder.found.first?.serialEnding, "••••0001")
+        XCTAssertEqual(finder.found.first?.modelName, "Bambu printer", "An unknown serial prefix names no model")
+        XCTAssertEqual(StudioPrinterFinder.Found(host: "192.168.1.5", serial: "01P00A000000001").modelName, "Bambu Lab P1S")
+        XCTAssertEqual(StudioPrinterFinder.Found(host: "192.168.1.6", serial: "22e00A000000001").modelName, "Bambu Lab P2S")
 
         let none = StudioPrinterFinder(probe: { _ in .nothing }, addresses: { [] }, fixture: nil)
         none.start()

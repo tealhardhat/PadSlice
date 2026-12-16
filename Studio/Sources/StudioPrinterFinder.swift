@@ -19,6 +19,18 @@ import Security
         var id: String { serial }
         /// "••••1234": enough to tell two printers apart, as the printer's label shows it.
         var serialEnding: String { "••••" + String(serial.suffix(4)) }
+        /// The model its serial number names ("Bambu Lab P1S"), so a list of printers on
+        /// this Wi-Fi tells them apart before one is added; "Bambu printer" for any other.
+        var modelName: String { Self.modelsBySerialPrefix[String(serial.prefix(3)).uppercased()] ?? "Bambu printer" }
+
+        /// The `sn_prefix` of each model in Bambu Studio's printer profiles (resources/printers/*.json).
+        static let modelsBySerialPrefix: [String: String] = [
+            "00M": "Bambu Lab X1 Carbon", "00W": "Bambu Lab X1", "03W": "Bambu Lab X1E",
+            "01S": "Bambu Lab P1P", "01P": "Bambu Lab P1S", "22E": "Bambu Lab P2S",
+            "030": "Bambu Lab A1 mini", "039": "Bambu Lab A1", "26A": "Bambu Lab A2L",
+            "094": "Bambu Lab H2D", "239": "Bambu Lab H2D Pro", "093": "Bambu Lab H2S", "31B": "Bambu Lab H2C",
+            "20P": "Bambu Lab X2D", "32X": "Bambu Lab H3C", "35F": "Bambu Lab N8",
+        ]
     }
 
     /// What one address said.
