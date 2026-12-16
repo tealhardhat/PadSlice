@@ -497,19 +497,36 @@ extension StudioPrinterRosterStore {
 
 /// The one dropdown (owner, 13 Nov 2026: "Device has an arrow next to it where
 /// if i press it it expands to select which printer i want then the prepare and
-/// device sections update accordingly"). Shown only when there is a choice.
+/// device sections update accordingly"). Once the first printer is set up it is
+/// always there, so a second printer can be added from the Printer tab too, not
+/// only from Settings; with two or more it also switches between them.
 struct StudioPrinterArrow: View {
     @ObservedObject var fleet: StudioPrinterFleet
 
+    private var canAddPrinter: Bool { fleet.canAdd && fleet.members.first?.store.endpoint != nil }
+
     var body: some View {
-        if fleet.printers.count > 1 {
+        if fleet.printers.count > 1 || canAddPrinter {
             Menu {
-                ForEach(fleet.printers) { member in
-                    Button { fleet.pick(member.id) } label: {
-                        Text(member.store.endpoint?.displayName ?? "Printer")
-                        Text(StudioPrinterFleet.status(phase: member.store.phase, snapshot: member.store.snapshot))
-                        if member.id == fleet.pickedID { Image(systemName: "checkmark") }
+                if fleet.printers.count > 1 {
+                    Section {
+                        ForEach(fleet.printers) { member in
+                            Button { fleet.pick(member.id) } label: {
+                                Text(member.store.endpoint?.displayName ?? "Printer")
+                                Text(StudioPrinterFleet.status(phase: member.store.phase, snapshot: member.store.snapshot))
+                                if member.id == fleet.pickedID { Image(systemName: "checkmark") }
+                            }
+                        }
                     }
+                }
+                if canAddPrinter {
+                    // The new entry is picked, so the Printer tab shows it and its
+                    // Connection sheet (find on this Wi-Fi, then one code) opens.
+                    // Closing that sheet unfinished drops the entry (`settle`).
+                    Button { fleet.add()?.store.showsConnection = true } label: {
+                        Label("Add printer", systemImage: "plus")
+                    }
+                    .accessibilityIdentifier("workspace.printers.add")
                 }
             } label: {
                 StudioSymbol("chevron.down", size: 12, weight: .semibold, color: StudioColor.textSecondary)

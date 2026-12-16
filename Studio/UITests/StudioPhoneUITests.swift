@@ -1247,7 +1247,7 @@ import UIKit
         showPrinterPage("controls")
         XCTAssertTrue(section("move").waitForExistence(timeout: 5), "Nothing is printing: Move is there")
         showPrinterPage("print")
-        XCTAssertFalse(app.buttons["workspace.printers"].exists, "One printer: no picker")
+        XCTAssertTrue(app.buttons["workspace.printers"].exists, "One printer: the arrow offers Add printer")
         let files = app.buttons["device.idle.files"]
         reveal(files)
         XCTAssertEqual(files.label, "Choose a file")
