@@ -1081,7 +1081,7 @@ struct StudioHotendsPage: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(StudioPressStyle(fill: .neutral, radius: StudioRadius.control))
-                .help(read.reason ?? "The toolhead picks it up from the rack to read it.")
+                .studioHelp(read.reason ?? "The toolhead picks it up from the rack to read it.")
                 .accessibilityLabel("Read hotend \(index + 1)")
                 .accessibilityIdentifier("hotends.rack.read.\(index + 1)")
                 .studioDisabledReason(read.reason)

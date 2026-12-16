@@ -1393,7 +1393,7 @@ struct StudioSidebar: View {
         .menuStyle(.button).menuIndicator(.hidden)
         .buttonStyle(StudioPressStyle(fill: StudioButtonFill(normal: .clear, pressed: StudioColor.selectedRow), radius: StudioRadius.tile))
         .accessibilityLabel("Printer").accessibilityValue(name)
-        .help(busyReason ?? "Printer")
+        .studioHelp(busyReason ?? "Printer")
         .accessibilityIdentifier("profiles.printer.open")
         .studioDisabledReason(busyReason)
     }
@@ -1527,7 +1527,7 @@ struct StudioSidebar: View {
         .menuStyle(.button).menuIndicator(.hidden)
         .buttonStyle(StudioPressStyle(fill: StudioButtonFill(normal: .clear, pressed: StudioColor.selectedRow), radius: StudioRadius.tile))
         .accessibilityLabel("Plate type").accessibilityValue(unsupported ? current + ", not supported by this printer" : current)
-        .help(busyReason ?? "Plate type")
+        .studioHelp(busyReason ?? "Plate type")
         .accessibilityIdentifier("profiles.plate.open")
         .studioDisabledReason(busyReason)
     }
@@ -1758,7 +1758,7 @@ struct StudioSidebar: View {
                     accessibilityValue: size + " millimeters",
                     identifier: "profiles.filament.size.\(index + 1)")
             }
-            .help(busyReason ?? "Nozzle size for filament \(index + 1)")
+            .studioHelp(busyReason ?? "Nozzle size for filament \(index + 1)")
             .studioDisabledReason(busyReason ?? (entries.isEmpty ? "No hotend fits this filament. Set a hotend's size in the Nozzle box." : nil))
     }
 
@@ -1830,7 +1830,7 @@ struct StudioSidebar: View {
                     .accessibilityLabel(extruderTitle(nozzle))
                     .accessibilityValue(value)
                     .accessibilityIdentifier("profiles.nozzle.\(nozzle + 1)")
-                    .help(busyReason ?? extruderTitle(nozzle))
+                    .studioHelp(busyReason ?? extruderTitle(nozzle))
                     .studioDisabledReason(busyReason)
             } else {
                 face.accessibilityElement(children: .ignore).accessibilityLabel(slot.spoken)
@@ -2082,7 +2082,7 @@ struct StudioSidebar: View {
                                        accessibilityValue: grouping.pending ? "Decided when you slice" : current,
                                        identifier: prefix)
             }
-            .help(busyReason ?? "The nozzle this filament prints on")
+            .studioHelp(busyReason ?? "The nozzle this filament prints on")
             .studioDisabledReason(busyReason)
         }
     }
@@ -2356,7 +2356,7 @@ struct StudioSidebar: View {
                         + (presence.map { [StudioProjectPrinterPresence.text($0)] } ?? [])).joined(separator: ", "),
                     identifier: index == 0 ? "profiles.filament.open" : "profiles.filament.open.\(index + 1)")
             }
-            .help(busyReason ?? "Filament \(index + 1)")
+            .studioHelp(busyReason ?? "Filament \(index + 1)")
             .studioDisabledReason(busyReason)
 
             if model.selection.severalSizes { filamentSizeChip(index, preset: preset) }
@@ -2466,7 +2466,7 @@ struct StudioSidebar: View {
                         + (presence.map { [StudioProjectPrinterPresence.text($0)] } ?? [])).joined(separator: ", "),
                     identifier: index == 0 ? "profiles.filament.open" : "profiles.filament.open.\(index + 1)")
             }
-            .help(busyReason ?? "Filament \(index + 1)")
+            .studioHelp(busyReason ?? "Filament \(index + 1)")
             .studioDisabledReason(busyReason)
             if let grouping { nozzleChip(index, grouping: grouping) }
         }
@@ -3410,7 +3410,7 @@ struct StudioSidebar: View {
             }
             .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
             .accessibilityLabel("Filament for \(name)").accessibilityValue("Filament \(object.filament)")
-            .help(busyReason ?? "Filament for \(name)")
+            .studioHelp(busyReason ?? "Filament for \(name)")
             .accessibilityIdentifier("object.filament.\(object.id)")
             .studioDisabledReason(busyReason)
             StudioIconButton("Settings for \(name)", symbol: "slider.horizontal.3", tint: StudioColor.textSecondary,

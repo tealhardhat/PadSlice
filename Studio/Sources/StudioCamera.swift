@@ -649,7 +649,7 @@ struct StudioCameraView: View {
                     .contentShape(Rectangle())
             }
         }
-        .help(playReason ?? (running ? "Stop camera" : "Play camera"))
+        .studioHelp(playReason ?? (running ? "Stop camera" : "Play camera"))
         .buttonStyle(StudioPressStyle(fill: .clear))
         .accessibilityLabel(camera.phase == .stopping ? "Stopping camera" : running ? "Stop camera" : "Play camera")
         .accessibilityIdentifier("device.camera.play")

@@ -425,7 +425,7 @@ struct StudioLayerHeightCard: View {
                     .popover(isPresented: $smoothOpen) { smoothOptions }
             }
             button("Reset", identifier: "layerHeight.reset") { Task { await session.reset() } }
-                .help(resetReason ?? "Back to the process layer height for the whole object")
+                .studioHelp(resetReason ?? "Back to the process layer height for the whole object")
                 .studioDisabledReason(resetReason)
         }
         .studioDisabledReason(blocked)
@@ -480,7 +480,7 @@ struct StudioLayerHeightCard: View {
             Toggle("Keep min", isOn: $session.keepMin)
                 .studioFont(.rowLabel)
                 .tint(StudioColor.accent)
-                .help("Never make a layer thicker than it is")
+                .studioHelp("Never make a layer thicker than it is")
                 .accessibilityIdentifier("layerHeight.keepMin")
             applyButton(identifier: "layerHeight.smooth.apply") { smoothOpen = false; Task { await session.smooth() } }
         }
@@ -517,7 +517,7 @@ struct StudioLayerHeightFields: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(brush.help)
+                .studioHelp(brush.help)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("mode.layerHeight.brush." + brush.key)
             }

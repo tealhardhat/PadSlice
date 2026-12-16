@@ -3037,7 +3037,7 @@ private struct StudioDocumentTitleMenu: View, Equatable {
         }
         .menuIndicator(.hidden)
         .hoverEffect(.highlight)
-        .help("Project menu")
+        .studioHelp("Project menu")
         .accessibilityLabel("Project menu")
         .accessibilityValue(Self.spokenValue(state))
         .accessibilityIdentifier("document.actions")

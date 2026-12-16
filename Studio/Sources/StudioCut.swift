@@ -1062,7 +1062,7 @@ struct StudioCutFields: View {
             Text(session.cutting ? "Cutting…" : "Perform cut")
         }
         .buttonStyle(.studioPrimary)
-        .help(performReason ?? "Cut the object along the plane")
+        .studioHelp(performReason ?? "Cut the object along the plane")
         .accessibilityIdentifier("mode.cut.perform")
         .studioDisabledReason(performReason)
     }
@@ -1175,7 +1175,7 @@ struct StudioCutCard: View {
                 if !session.joints.isEmpty {
                     Button("Remove all") { session.clearConnectors() }
                         .buttonStyle(StudioCapsuleButtonStyle(kind: .quiet, height: 32))
-                        .help("Remove connectors")
+                        .studioHelp("Remove connectors")
                         .accessibilityIdentifier("cut.connector.clear")
                 }
             } else {
@@ -1214,7 +1214,7 @@ struct StudioCutCard: View {
                         // Desktop: the mode stays while connectors are placed.
                         isEnabled: { _ in session.joints.isEmpty },
                         reason: { _ in "Remove the connectors to change the mode." })
-        .help("Dovetail: a tongue on one part fits a groove in the other")
+        .studioHelp("Dovetail: a tongue on one part fits a groove in the other")
         .accessibilityIdentifier("cut.mode")
         positionSlider
         rotationFields
@@ -1227,7 +1227,7 @@ struct StudioCutCard: View {
             .studioFont(.rowLabel)
             .foregroundStyle(session.joints.isEmpty && !session.dovetail ? StudioColor.textPrimary : StudioColor.textDisabled)
             .tint(StudioColor.accent)
-            .help("Keep both sides as parts of one object")
+            .studioHelp("Keep both sides as parts of one object")
             .accessibilityIdentifier("cut.toParts")
             .studioDisabledReason(session.dovetail ? "Switch to Planar to use Cut to parts."
                 : session.joints.isEmpty ? nil : "Remove the connectors to use Cut to parts.")
@@ -1344,7 +1344,7 @@ struct StudioCutCard: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(StudioPressStyle(fill: StudioButtonFill(normal: .clear, pressed: StudioColor.selectedRow), capsule: true))
-        .help(help)
+        .studioHelp(help)
         .accessibilityLabel(spoken)
         .accessibilityAddTraits(active ? .isSelected : [])
         .accessibilityIdentifier(identifier)
@@ -1368,7 +1368,7 @@ struct StudioCutCard: View {
                 } else if pieces == nil {
                     Button("Choose sides") { Task { await session.findPieces(model: model) } }
                         .buttonStyle(StudioCapsuleButtonStyle(kind: .quiet, height: 32))
-                        .help("Assign a piece to the other side")
+                        .studioHelp("Assign a piece to the other side")
                         .accessibilityIdentifier("cut.pieces.find")
                 } else if pieces?.moved == true {
                     Button("Put back") { session.restorePieces() }
@@ -1549,7 +1549,7 @@ struct StudioCutCard: View {
                     .buttonStyle(StudioCapsuleButtonStyle(kind: .secondary, height: 36))
             }
         }
-        .help("Pegs that join the two parts again: plugs, dowels, snaps or threads")
+        .studioHelp("Pegs that join the two parts again: plugs, dowels, snaps or threads")
         .accessibilityIdentifier("cut.connectors.edit")
         .studioDisabledReason(session.canEditConnectors ? nil : Self.connectorsBlockedText)
     }
@@ -1648,7 +1648,7 @@ struct StudioCutCard: View {
         Toggle("Middle of geometry", isOn: $session.middleOfGeometry)
             .studioFont(.rowLabel)
             .tint(StudioColor.accent)
-            .help("A tap puts the connector in the middle of the piece it lands on")
+            .studioHelp("A tap puts the connector in the middle of the piece it lands on")
             .accessibilityIdentifier("cut.connector.middle")
         let placementLayout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: StudioSpace.x8))
@@ -1683,12 +1683,12 @@ struct StudioCutCard: View {
         return layout {
             Button("Cancel") { session.cancelConnectors(); resetToken += 1 }
                 .buttonStyle(StudioCapsuleButtonStyle(kind: .quiet, fullWidth: dynamicTypeSize.isAccessibilitySize))
-                .help("Put the connectors back as they were")
+                .studioHelp("Put the connectors back as they were")
                 .accessibilityIdentifier("cut.connector.cancel")
             if !dynamicTypeSize.isAccessibilitySize { Spacer() }
             Button("Done editing") { session.confirmConnectors() }
                 .buttonStyle(StudioCapsuleButtonStyle(kind: .secondary, fullWidth: dynamicTypeSize.isAccessibilitySize))
-                .help("Keep connector settings and return to the cut options")
+                .studioHelp("Keep connector settings and return to the cut options")
                 .accessibilityHint(session.jointIssues.invalid.isEmpty
                     ? "Keeps connector settings and returns to cut options."
                     : "Keeps connector settings. Connectors marked in red still need correction before cutting.")
@@ -1723,7 +1723,7 @@ struct StudioCutCard: View {
                     Button("Remove", role: .destructive) { session.removeSelected() }
                         .studioFont(.rowLabel).foregroundStyle(StudioColor.dangerText)
                         .frame(minHeight: StudioSize.minimumTarget)
-                        .help("Remove connector")
+                        .studioHelp("Remove connector")
                         .accessibilityIdentifier("cut.connector.remove")
                 }
             }

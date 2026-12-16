@@ -24,6 +24,7 @@ Focus: changes here are heavily focused on the Bambu Lab P1S and P2S with the AM
 - P1S: reprinting works (its file server needs "/name" instead of "./name").
 - Review print keeps a current printer report, so it no longer blocks with "Waiting for a current printer report".
 - A started print is recognized when the printer reports `plate_N.gcode` and the task name, so it no longer blocks new prints for 25 minutes.
+- Icon-only controls show their name while Apple Pencil hovers over them (iPadOS tooltips appear only for a trackpad or mouse); disabled ones show the name and why they are disabled.
 - Each printer has its own print-from-storage record, so a print still starting on one printer no longer blocks Files printing on another.
 - Review print has print options: bed leveling and flow dynamics calibration (Auto, On, Off; flow hidden on the P1P/P1S) and timelapse, remembered per printer model.
 - The Printer screen shows an "I checked the printer" bar that clears any print record still blocking new prints (records only; nothing is resent).

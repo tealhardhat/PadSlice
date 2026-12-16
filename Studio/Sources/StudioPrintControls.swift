@@ -2302,7 +2302,7 @@ struct StudioPrintControlPanel: View {
                             + ", " + status)
         .studioDisabledReason(readOnly ? nil : identityReason(heater.action(0)))
         .accessibilityHint(readOnly ? "" : "Set this temperature")
-        .help(readOnly ? "" : "Set target temperature")
+        .studioHelp(readOnly ? "" : "Set target temperature")
         .hoverEffect(.highlight)
     }
 
@@ -2973,7 +2973,7 @@ struct StudioPrintControlPanel: View {
                 .accessibilityHint(pendingValues.requests[.filter] == nil ? StudioPrintControlRules.filterTip : "Requested change pending")
         }
         .frame(height: StudioSize.minimumTarget)
-        .help(StudioPrintControlRules.filterTip)
+        .studioHelp(StudioPrintControlRules.filterTip)
     }
 
     /// One row per fan, adjustable or not: the same height, type and right edge.
@@ -2992,7 +2992,7 @@ struct StudioPrintControlPanel: View {
                     Capsule().fill(StudioColor.control).frame(height: 2).padding(.horizontal, 2).opacity(0.6)
                         .accessibilityHidden(true)
                 }
-                .help(fan.status == .off ? "Off in the current air mode." : "The printer adjusts this fan automatically.")
+                .studioHelp(fan.status == .off ? "Off in the current air mode." : "The printer adjusts this fan automatically.")
             }
         }
     }
@@ -3351,7 +3351,7 @@ struct StudioPrintControlPanel: View {
         // Distinct key faces remain legible on the pad, including in dark mode.
         .buttonStyle(StudioPressStyle(fill: .surface, radius: StudioRadius.control,
                                      border: StudioColor.fieldBorder, borderWidth: 1))
-        .help(label)
+        .studioHelp(label)
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
         .studioDisabledReason(disabledReason)
@@ -3823,7 +3823,7 @@ struct StudioPrintControlPanel: View {
                 .accessibilityHint(pendingValues.requests[.filter] == nil ? StudioPrintControlRules.filterTip : "Requested change pending")
         }
         .frame(minHeight: StudioSize.minimumTarget)
-        .help(StudioPrintControlRules.filterTip)
+        .studioHelp(StudioPrintControlRules.filterTip)
     }
 
     private func phoneFanTitle(_ fan: StudioPrintControlReport.Fan) -> String {

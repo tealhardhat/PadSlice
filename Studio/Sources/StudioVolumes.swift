@@ -678,7 +678,7 @@ struct StudioBrimEarsFields: View {
         }
         .menuStyle(.button).menuIndicator(.hidden)
         .buttonStyle(StudioPressStyle(fill: StudioButtonFill(normal: .clear, pressed: StudioColor.selectedRow), capsule: true))
-        .help("Auto-generate ears at sharp corners, or remove them all")
+        .studioHelp("Auto-generate ears at sharp corners, or remove them all")
         .accessibilityLabel("More brim ear options")
         .accessibilityIdentifier("brim.more")
     }

@@ -115,7 +115,7 @@ struct StudioLayerMarkerButton: View {
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(StudioCanvasChromeButtonStyle())
         .accessibilityLabel(marker.map { "Layer marker: \($0.title)" } ?? "Add a layer marker")
         .accessibilityIdentifier("preview.layer.marker")
-        .help(marker.map { $0.title + " at this layer" } ?? "Add a pause, filament change or G-code at this layer")
+        .studioHelp(marker.map { $0.title + " at this layer" } ?? "Add a pause, filament change or G-code at this layer")
         .sheet(isPresented: $addingGcode) { gcodeSheet }
     }
 

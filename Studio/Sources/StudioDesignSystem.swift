@@ -518,9 +518,12 @@ extension View {
     }
 
     /// Icon-only control accessibility (`accessibility.md` §3.6): label, large content viewer and pointer help.
-    func studioIconButton(_ label: String, symbol: String? = nil, shortcut: String? = nil) -> some View {
+    /// LOCAL (PadSlice): `hoverLabel` also shows the name while Apple Pencil hovers
+    /// (off where the control already shows its name as text).
+    func studioIconButton(_ label: String, symbol: String? = nil, shortcut: String? = nil, hoverLabel: Bool = true) -> some View {
         self
             .accessibilityLabel(label)
+            .studioHoverLabel(hoverLabel ? (shortcut.map { "\(label) (\($0))" } ?? label) : nil)
             .help(shortcut.map { "\(label) (\($0))" } ?? label)
             .accessibilityShowsLargeContentViewer {
                 if let symbol { Label(label, systemImage: symbol) } else { Text(label) }
@@ -529,10 +532,11 @@ extension View {
 
     /// A disabled control says why: `.help` (pointer), the accessibility hint
     /// (VoiceOver), and, for touch, a small popover when the control is tapped.
-    @ViewBuilder func studioDisabledReason(_ reason: String?) -> some View {
+    /// LOCAL (PadSlice): `name` (an icon-only control's name) leads the hover label: "Move: Select an object first".
+    @ViewBuilder func studioDisabledReason(_ reason: String?, name: String? = nil) -> some View {
         if let reason {
             self.disabled(true).help(reason).accessibilityHint(reason)
-                .overlay { StudioDisabledReasonTap(reason: reason) }
+                .overlay { StudioDisabledReasonTap(reason: reason, name: name) }
         } else {
             self
         }
@@ -543,11 +547,14 @@ extension View {
 /// layer above it catches the tap and shows the reason.
 private struct StudioDisabledReasonTap: View {
     let reason: String
+    var name: String? = nil
     @State private var shown = false
 
     var body: some View {
         Color.clear
             .contentShape(Rectangle())
+            // LOCAL (PadSlice): this layer is what Pencil hovers over on a disabled control.
+            .studioHoverLabel(name.map { $0 + ": " + reason } ?? reason)
             .onTapGesture { shown = true }
             .popover(isPresented: $shown) {
                 Text(reason)
@@ -1221,7 +1228,7 @@ struct StudioValueField<Editor: View>: View {
         .padding(.vertical, -(StudioSize.compactSettingRow - StudioSize.compactValueBox) / 2)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier + id)
-        .help(label)
+        .studioHelp(label)
         .studioDisabledReason(enabled ? nil : reason)
     }
 
@@ -1241,7 +1248,7 @@ struct StudioValueField<Editor: View>: View {
         .padding(.vertical, -(StudioSize.stepperHitHeight - StudioSize.valueBox) / 2)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier + id)
-        .help(label)
+        .studioHelp(label)
         .studioDisabledReason(enabled ? nil : reason)
     }
 }
@@ -2337,6 +2344,7 @@ struct StudioToolButton: View {
     /// A short visible label for a plate-edge button ("Delete" for "Delete plate").
     let caption: String?
     let action: () -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(_ title: String, symbol: String, size: Size = .labeled, shortcut: String? = nil,
          active: Bool = false, reason: String? = nil, identifier: String, caption: String? = nil,
@@ -2357,8 +2365,9 @@ struct StudioToolButton: View {
             StudioToolFace(title: title, symbol: symbol, size: size, active: active, disabled: reason != nil, caption: caption)
         }
         .buttonStyle(StudioToolFace.style(size: size, active: active))
-        .studioToolAccessibility(title: title, symbol: symbol, shortcut: shortcut, active: active, identifier: identifier)
-        .studioDisabledReason(reason)
+        .studioToolAccessibility(title: title, symbol: symbol, shortcut: shortcut, active: active, identifier: identifier,
+                                 showsName: StudioToolFace.showsName(size: size, caption: caption, dynamicTypeSize: dynamicTypeSize))
+        .studioDisabledReason(reason, name: title)
     }
 }
 
@@ -2372,6 +2381,7 @@ struct StudioToolMenu<Items: View>: View {
     let reason: String?
     let identifier: String
     let items: Items
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(_ title: String, symbol: String, size: StudioToolButton.Size = .labeled, shortcut: String? = nil,
          active: Bool = false, reason: String? = nil, identifier: String, @ViewBuilder items: () -> Items) {
@@ -2396,8 +2406,9 @@ struct StudioToolMenu<Items: View>: View {
         // Items stay in the order written, whichever way the menu opens.
         .menuOrder(.fixed)
         .buttonStyle(StudioToolFace.style(size: size, active: active))
-        .studioToolAccessibility(title: title, symbol: symbol, shortcut: shortcut, active: active, identifier: identifier)
-        .studioDisabledReason(reason)
+        .studioToolAccessibility(title: title, symbol: symbol, shortcut: shortcut, active: active, identifier: identifier,
+                                 showsName: StudioToolFace.showsName(size: size, caption: nil, dynamicTypeSize: dynamicTypeSize))
+        .studioDisabledReason(reason, name: title)
     }
 }
 
@@ -2413,6 +2424,15 @@ private struct StudioToolFace: View {
     /// One symbol box for every labelled tool, so the labels sit on one line
     /// whatever each glyph's own height (scaled like the symbol, capped at 2×).
     @ScaledMetric(relativeTo: .caption2) private var symbolBox: CGFloat = 24
+
+    /// Whether the face shows its name as text (then no hover label is needed).
+    static func showsName(size: StudioToolButton.Size, caption: String?, dynamicTypeSize: DynamicTypeSize) -> Bool {
+        switch size {
+        case .labeled: return !dynamicTypeSize.isAccessibilitySize
+        case .plateEdge: return caption != nil && !dynamicTypeSize.isAccessibilitySize
+        case .icon: return false
+        }
+    }
 
     static func style(size: StudioToolButton.Size, active: Bool) -> StudioPressStyle {
         switch size {
@@ -2480,9 +2500,10 @@ private struct StudioToolFace: View {
 }
 
 private extension View {
-    func studioToolAccessibility(title: String, symbol: String, shortcut: String?, active: Bool, identifier: String) -> some View {
+    func studioToolAccessibility(title: String, symbol: String, shortcut: String?, active: Bool, identifier: String,
+                                 showsName: Bool = false) -> some View {
         self
-            .studioIconButton(title, symbol: symbol, shortcut: shortcut)
+            .studioIconButton(title, symbol: symbol, shortcut: shortcut, hoverLabel: !showsName)
             .accessibilityAddTraits(active ? .isSelected : [])
             .accessibilityIdentifier(identifier)
     }
@@ -2541,7 +2562,7 @@ struct StudioIconButton: View {
         .buttonStyle(StudioPressStyle(fill: .clear, radius: StudioRadius.control, pressedTint: reason == nil ? pressedTint : nil))
         .studioIconButton(title, symbol: symbol, shortcut: shortcut)
         .accessibilityIdentifier(identifier)
-        .studioDisabledReason(reason)
+        .studioDisabledReason(reason, name: title)
     }
 }
 

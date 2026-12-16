@@ -597,7 +597,7 @@ struct StudioPaintBar: View {
             .animation(.easeOut(duration: 0.2), value: on)
         }
         .buttonStyle(.plain)
-        .help("Paint with finger: one finger paints, two turn the view")
+        .studioHelp("Paint with finger: one finger paints, two turn the view")
         .accessibilityLabel("Paint with finger")
         .accessibilityValue(on ? "On" : "Off")
         .accessibilityIdentifier("paint.fingers")
@@ -661,7 +661,7 @@ struct StudioPaintBar: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(tool.title + ": " + tool.help)
+                .studioHelp(tool.title + ": " + tool.help)
                 .accessibilityLabel(tool.title)
                 .accessibilityHint(tool.help)
                 .accessibilityAddTraits(on ? .isSelected : [])
@@ -720,7 +720,7 @@ struct StudioPaintBar: View {
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(StudioPressStyle(fill: StudioButtonFill(normal: .clear, pressed: StudioColor.selectedRow), capsule: true))
-        .help("Where the fill stops: at edges sharper than the angle, or (color) the whole color you touch")
+        .studioHelp("Where the fill stops: at edges sharper than the angle, or (color) the whole color you touch")
         .accessibilityLabel("Fill stops at")
         .accessibilityValue(whole ? "Whole color" : "Edges sharper than \(Int(session.fillAngle)) degrees")
         .accessibilityIdentifier("paint.angle")

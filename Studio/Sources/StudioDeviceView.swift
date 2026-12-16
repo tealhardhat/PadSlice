@@ -2777,7 +2777,7 @@ struct StudioLocalNetworkSettingsButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(StudioPressStyle(fill: .neutral, radius: StudioRadius.control))
-        .help("Open PadSlice's page in Settings to allow Local Network access")
+        .studioHelp("Open PadSlice's page in Settings to allow Local Network access")
         .accessibilityIdentifier(identifier)
     }
 }

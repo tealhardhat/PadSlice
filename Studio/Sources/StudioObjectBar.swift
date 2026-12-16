@@ -759,7 +759,7 @@ struct StudioObjectBar: View {
         .menuIndicator(.hidden)
         // No box inside the capsule: a quiet press fill only.
         .buttonStyle(StudioPressStyle(fill: StudioButtonFill(normal: .clear, pressed: StudioColor.selectedRow), capsule: true))
-        .help(displayName + " · " + sizeText + " · change filament")
+        .studioHelp(displayName + " · " + sizeText + " · change filament")
         .accessibilityLabel(displayName + ", filament \(object.filament)")
         .accessibilityValue(sizeText)
         .accessibilityHint("Changes the filament")
@@ -1102,7 +1102,7 @@ struct StudioBarField: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { focused = true }
-        .help(label)
+        .studioHelp(label)
         .onAppear { text = shownText ?? formatted(value) }
         .onChange(of: value) { _, newValue in if !focused { text = shownText ?? formatted(newValue) } }
         .onChange(of: shownText) { _, newText in if !focused { text = newText ?? formatted(value) } }

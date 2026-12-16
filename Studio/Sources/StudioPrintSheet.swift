@@ -1476,7 +1476,7 @@ struct StudioPrintSheet: View {
                             .frame(width: StudioSize.minimumTarget, height: StudioSize.minimumTarget).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).foregroundStyle(StudioColor.textSecondary)
-                    .help(slotsRefreshReason ?? "Read the AMS slots again")
+                    .studioHelp(slotsRefreshReason ?? "Read the AMS slots again")
                     .accessibilityLabel("Read the AMS slots again")
                     .accessibilityIdentifier("print.sheet.slots.refresh")
                     .studioDisabledReason(slotsRefreshReason)
@@ -3152,7 +3152,7 @@ struct StudioPrintSendingChip: View {
                 .studioChrome()
             }
             .buttonStyle(.plain)
-            .help("Show the print job")
+            .studioHelp("Show the print job")
             .accessibilityIdentifier("print.sendingChip")
         }
     }

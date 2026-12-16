@@ -2251,7 +2251,7 @@ struct StudioSettingsPanel: View {
                     .accessibilityLabel(item.title)
                     .accessibilityValue(unit.isEmpty ? displayedValue : displayedValue + " " + unit)
                     .accessibilityHint(reason)
-                    .help(reason)
+                    .studioHelp(reason)
                     .accessibilityIdentifier("settings.readonly." + controlKey(item))
             }
         } else if let issue = resolutionIssue ?? editingIssue(item) {

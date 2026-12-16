@@ -2359,7 +2359,7 @@ struct StudioStoragePage: View {
                 .accessibilityIdentifier("storage.select")
                 Button { store.refresh(device) } label: { Label("Refresh", systemImage: "arrow.clockwise") }
                     .buttonStyle(.studioSecondary)
-                    .help(store.busyReason ?? "Reload file list from printer.")
+                    .studioHelp(store.busyReason ?? "Reload file list from printer.")
                     .accessibilityIdentifier("storage.refresh")
                     .studioDisabledReason(store.busyReason)
             }

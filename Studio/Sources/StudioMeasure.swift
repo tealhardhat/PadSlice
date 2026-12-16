@@ -243,7 +243,7 @@ struct StudioMeasureFields: View {
             }
         }
         pill("Point", on: session.pointMode) { session.pointMode.toggle() }
-            .help("Pick an exact point on the surface instead of a feature")
+            .studioHelp("Pick an exact point on the surface instead of a feature")
             .accessibilityValue(session.pointMode ? "On" : "Off")
             .accessibilityIdentifier("mode.measure.point")
         if session.first != nil && session.second != nil {
@@ -269,7 +269,7 @@ struct StudioMeasureFields: View {
             }
             .menuStyle(.button).menuIndicator(.hidden)
             .buttonStyle(StudioPressStyle(fill: .selectedRow, capsule: true))
-            .help("Move what feature 2 is on against feature 1")
+            .studioHelp("Move what feature 2 is on against feature 1")
             .accessibilityIdentifier("mode.measure.assemble")
             .alert("Parallel distance", isPresented: $askingDistance) {
                 TextField("mm", text: $distanceText).keyboardType(.numbersAndPunctuation)

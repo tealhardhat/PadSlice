@@ -406,7 +406,7 @@ struct StudioCanvasNotice: View {
             .accessibilityIdentifier(identifier)
             if let undo {
                 StudioNoticeTextButton("Undo", identifier: identifier + ".undo", action: undo)
-                    .help("Undo (⌘Z)")
+                    .studioHelp("Undo (⌘Z)")
             }
             if let action {
                 Button {
@@ -1587,7 +1587,7 @@ struct StudioCanvasModePanel: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(lockReason ?? (locked ? "Ratio locked" : "Ratio unlocked"))
+        .studioHelp(lockReason ?? (locked ? "Ratio locked" : "Ratio unlocked"))
         .accessibilityLabel("Lock ratio")
         .accessibilityValue(locked ? "On" : "Off")
         .accessibilityIdentifier("mode.scale.lock")

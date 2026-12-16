@@ -925,7 +925,7 @@ struct StudioPrinterErrorBanner: View {
                             .frame(width: StudioSize.minimumTarget, height: StudioSize.minimumTarget).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).foregroundStyle(StudioColor.textSecondary)
-                    .help("Close")
+                    .studioHelp("Close")
                     .accessibilityLabel("Close")
                     .accessibilityIdentifier("errors.dismiss")
                 }
@@ -1311,7 +1311,7 @@ private struct StudioHMSNoticeRow: View {
                             .contentShape(Rectangle())
                     }
                     .foregroundStyle(StudioColor.textPrimary)
-                    .help(notice.entry.wikiURL)
+                    .studioHelp(notice.entry.wikiURL)
                     .contextMenu {
                         if let copy {
                             Button("Copy link", systemImage: "doc.on.doc") { copy(notice.entry.wikiURL) }

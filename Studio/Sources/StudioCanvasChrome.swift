@@ -909,7 +909,7 @@ struct StudioPreviewOverlay: View {
             .accessibilityHint("Shows only the current layer")
             .accessibilityAddTraits(on ? .isSelected : [])
             .accessibilityIdentifier("preview.oneLayer")
-            .help("Show one layer only (L)")
+            .studioHelp("Show one layer only (L)")
             StudioBarDivider()
             Button { camera(.fit) } label: {
                 Text("Fit")
@@ -922,7 +922,7 @@ struct StudioPreviewOverlay: View {
             .buttonStyle(StudioPressStyle(fill: .clear, capsule: true))
             .accessibilityLabel("Fit view to model")
             .accessibilityIdentifier("camera.fit")
-            .help("Fit view to model")
+            .studioHelp("Fit view to model")
             StudioBarDivider()
             Menu {
                 Button("Isometric", systemImage: "cube") { camera(.isometric) }
@@ -2162,7 +2162,7 @@ struct StudioLayerSlider: View {
         .accessibilityLabel("Layer \(layer + 1), \(StudioLayerHeightTexts.spoken(height)) millimeters")
         .accessibilityHint("Go to a layer")
         .accessibilityIdentifier("preview.layer.badge")
-        .help("Go to layer")
+        .studioHelp("Go to layer")
         .popover(isPresented: $goToOpen, arrowEdge: .trailing) { goToLayer }
     }
 
@@ -2198,7 +2198,7 @@ struct StudioLayerSlider: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(shown > 0 ? "Show from layer 1" : "")
+        .studioHelp(shown > 0 ? "Show from layer 1" : "")
         .accessibilityRepresentation {
             Slider(value: Binding(get: { Double(min(lower, layer)) }, set: { lower = min(max(Int($0.rounded()), 0), layer) }),
                    in: 0...Double(max(last, 1)), step: 1)
@@ -2231,7 +2231,7 @@ private struct StudioLayerStepButton: View, Equatable {
         .disabled(!enabled)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
-        .help(label + (glyph == "+" ? " (↑, ⇧↑ for ten)" : " (↓, ⇧↓ for ten)"))
+        .studioHelp(label + (glyph == "+" ? " (↑, ⇧↑ for ten)" : " (↓, ⇧↓ for ten)"))
     }
 }
 
