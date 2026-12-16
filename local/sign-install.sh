@@ -7,6 +7,8 @@ SRC=/Volumes/crucial1tb/PolyformSlicer/build/native/app-device-Release/Build/Pro
 OUT=/Volumes/crucial1tb/PolyformSlicer/build/signed
 IDENTITY=${PADSLICE_SIGNING_IDENTITY:?set PADSLICE_SIGNING_IDENTITY}   # Apple Development certificate SHA-1
 BUNDLE_ID=${PADSLICE_BUNDLE_ID:?set PADSLICE_BUNDLE_ID}
+# Device IDs live in local/devices.env (not committed): PADSLICE_IPAD_ID=… and PADSLICE_IPHONE_ID=…
+[ -f "$(dirname "$0")/devices.env" ] && . "$(dirname "$0")/devices.env"
 case "${DEVICE:-ipad}" in
   ipad)   DEVICE=${PADSLICE_IPAD_ID:?set PADSLICE_IPAD_ID} ;;   # iPad
   iphone) DEVICE=${PADSLICE_IPHONE_ID:?set PADSLICE_IPHONE_ID} ;;   # iPhone

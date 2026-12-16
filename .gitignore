@@ -51,3 +51,6 @@ dist/
 .env.*
 !.env.example
 node_modules/
+
+# Private device IDs for local/sign-install.sh.
+local/devices.env
