@@ -159,6 +159,62 @@ import PrinterFileTransfer
     /// No default: an FTPS filename is not proof of the current in-memory project.
     /// A future adapter must authenticate and bind the current-project file tunnel.
     var currentProjectTransportFactory: StudioSkipObjectsStore.Factory?
+    /// LOCAL (PadSlice): objects chosen on Review print, skipped once this
+    /// printer reports the print (task name and plate) running.
+    struct PreSkip: Equatable {
+        let taskName: String
+        let plate: Int
+        let objects: [StudioSkipObject]
+        let createdAt: Date
+    }
+    private(set) var pendingPreSkip: PreSkip?
+    @Published private(set) var preSkipStatus: String?
+
+    func schedulePreSkip(_ value: PreSkip) {
+        pendingPreSkip = value
+        preSkipStatus = "Will skip " + value.objects.map(\.name).joined(separator: ", ") + " when printing starts."
+        StudioDiag.trace("skipObjects.pre", "scheduled task=\(value.taskName) plate=\(value.plate) ids=\(value.objects.map(\.id))")
+        firePreSkipIfReady()
+    }
+    func cancelPreSkip() { pendingPreSkip = nil; preSkipStatus = nil }
+
+    private func firePreSkipIfReady() {
+        guard let pending = pendingPreSkip else { return }
+        if Date().timeIntervalSince(pending.createdAt) > 6 * 3600 {
+            pendingPreSkip = nil; preSkipStatus = nil; return
+        }
+        guard let context = skipObjectsContext, context.task.state == "RUNNING",
+              context.subtaskName == pending.taskName, context.plate == pending.plate else { return }
+        pendingPreSkip = nil
+        StudioDiag.trace("skipObjects.pre", "printing started; sending ids=\(pending.objects.map(\.id))")
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            skipObjects.loadLocal(current: context) { current in
+                StudioSkipObjectsSources.sliceInfo(serialSHA256: current.task.printerSerialSHA256, reportedFile: current.task.filename,
+                                                   taskName: current.subtaskName)
+            }
+            guard skipObjects.catalog != nil else {
+                preSkipStatus = "Couldn't skip the chosen objects: " + (skipObjects.message ?? "the object list isn't available.") + " Use Skip objects."
+                StudioDiag.trace("skipObjects.pre", "FAILED load: \(skipObjects.message ?? "nil")")
+                return
+            }
+            let known = Set(skipObjects.catalog!.objects.map(\.id))
+            skipObjects.selection = Set(pending.objects.map(\.id)).intersection(known).subtracting(context.skipped)
+            do {
+                let review = try skipObjects.review(current: skipObjectsContext)
+                await skipObjects.send(review, current: { [weak self] in self?.skipObjectsContext }) { [weak self] fields in
+                    guard let self else { return }
+                    _ = try await self.sendControlCommand(fields)
+                }
+                preSkipStatus = "Skipped " + review.objects.map(\.name).joined(separator: ", ") + ". " + (skipObjects.message ?? "")
+                StudioDiag.trace("skipObjects.pre", "sent: \(skipObjects.message ?? "nil")")
+            } catch {
+                preSkipStatus = "Couldn't skip the chosen objects: " + error.localizedDescription + " Use Skip objects."
+                StudioDiag.trace("skipObjects.pre", "FAILED review: \(error.localizedDescription)")
+            }
+        }
+    }
+
     /// LOCAL: why skipObjectsContext is nil, for the skip screen.
     var skipObjectsWhy: String {
         let task = taskTracker.task, obs = skipObjectsObservation
@@ -2219,6 +2275,7 @@ import PrinterFileTransfer
                                                task: taskTracker.task, receipt: receipt) : nil
         // Published only when it differs: an unchanged report re-renders no observer.
         if skip != skipObjectsObservation { skipObjectsObservation = skip }
+        if pendingPreSkip != nil { firePreSkipIfReady() }
         recordTrace(report: result.jobReport, receipt: receipt)
         if result.acceptedStatusUpdate && result.hasFullStatus {
             fleetConnectedReceipt = h2cReceiptAccepted ? receipt.receivedUptime : nil

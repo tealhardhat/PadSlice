@@ -191,17 +191,40 @@ final class StudioLiveStorageBrowser: StudioStorageBrowsing, @unchecked Sendable
 
     func list(_ directory: PrinterStoragePath) async throws -> [StudioStorageItem] {
         let preferred = lock.withLock { mode }
-        let listing = try await client.list(directory, mode: preferred, selection: lease, accessCode: accessCode)
+        Self.installTrace()
+        let listing: PrinterStorageListing
+        do { listing = try await client.list(directory, mode: preferred, selection: lease, accessCode: accessCode) }
+        catch { StudioDiag.trace("storage.list", "\(directory) FAILED \(Self.describe(error))"); throw error }
         // Remember which command this printer answers (MLSD, LIST or NLST).
         lock.withLock { mode = listing.mode }
+        StudioDiag.trace("storage.list", "\(directory) mode=\(listing.mode) entries=\(listing.entries.count) skippedLines=\(listing.skippedLines) " +
+            listing.entries.prefix(40).map { "[\($0.path.relativePath)|\($0.size.map(String.init) ?? "?")]" }.joined(separator: " "))
         return listing.entries.map(StudioStorageItem.init)
     }
 
     func download(_ file: PrinterStoragePath, to destination: URL, maximumBytes: Int64,
                   progress: @escaping @Sendable (Int64, Int64?) -> Void) async throws -> Int64 {
-        let receipt = try await client.download(file, to: destination, maximumBytes: maximumBytes, selection: lease,
-                                                accessCode: accessCode) { progress($0.receivedBytes, $0.declaredBytes) }
-        return receipt.byteCount
+        Self.installTrace()
+        StudioDiag.trace("storage.download", "start \(file)")
+        do {
+            let receipt = try await client.download(file, to: destination, maximumBytes: maximumBytes, selection: lease,
+                                                    accessCode: accessCode) { progress($0.receivedBytes, $0.declaredBytes) }
+            StudioDiag.trace("storage.download", "ok \(file) bytes=\(receipt.byteCount)")
+            return receipt.byteCount
+        } catch {
+            StudioDiag.trace("storage.download", "FAILED \(file) \(Self.describe(error))"); throw error
+        }
+    }
+
+    /// LOCAL (PadSlice): the storage protocol trace goes to the Diagnostics log.
+    static func installTrace() {
+        if PrinterStorageClient.trace == nil { PrinterStorageClient.trace = { StudioDiag.trace("storage.ftp", $0) } }
+    }
+    static func describe(_ error: Error) -> String {
+        if let failure = error as? TransferFailure {
+            return "code=\(failure.code) reply=\(failure.replyCode.map(String.init) ?? "nil")"
+        }
+        return String(describing: error)
     }
 
     func delete(_ confirmation: PrinterStorageDeleteConfirmation) async throws { try await deleteBound(confirmation) }
@@ -1610,8 +1633,16 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     /// now, with nothing awaited between that check and the send. Never
     /// resent; the outcome comes from the printer's report. Cancelling the
     /// calling task before the send aborts it.
+    /// LOCAL (PadSlice): the plate's objects (identify_id and name) from the
+    /// reviewed copy, for choosing objects to skip before the print starts.
+    func skipCatalog(_ item: StudioStorageItem, plate: Int) -> StudioSkipObjectsCatalog? {
+        guard let copy = downloads[item.path]?.url, let zip = try? StudioStorageZip(url: copy),
+              let xml = try? zip.data("Metadata/slice_info.config", limit: 4 << 20) else { return nil }
+        return try? StudioSkipObjectsCatalog.read(xml, plate: plate)
+    }
+
     func startPrint(_ item: StudioStorageItem, plateIndex: Int, choices: [Int: String], device: StudioDeviceStore,
-                    hotends: StudioStorageHotendSelection? = nil) async {
+                    hotends: StudioStorageHotendSelection? = nil, preSkip: [StudioSkipObject] = []) async {
         guard printJob?.blocks != true else { return }
         let admittedAt = Date()
         let optedInAtTap = usage.enabled
@@ -1672,6 +1703,10 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
                 return
             }
             updateJob(id, .accepted, "Waiting for the printer to report it's printing this file…")
+            if !preSkip.isEmpty {
+                device.schedulePreSkip(.init(taskName: StudioStorageCommand.taskName(item.name), plate: plateIndex,
+                                             objects: preSkip, createdAt: Date()))
+            }
             watch(id, path: item.path, taskName: StudioStorageCommand.taskName(item.name), baseline: baseline,
                   binding: admission, device: device)
         } catch let error as StudioFilamentCommandError {
@@ -2959,6 +2994,8 @@ private struct StudioStoragePrintReview: View {
     @State private var hotendTask: Task<Void, Never>?
     @State private var sending = false
     @State private var task: Task<Void, Never>?
+    /// LOCAL: objects to skip once the printer starts printing (identify_id).
+    @State private var preSkip: Set<Int> = []
     @ScaledMetric(relativeTo: .footnote) private var labelSize: CGFloat = 13
     private var labelFont: Font { .system(size: labelSize) }
 
@@ -2983,6 +3020,7 @@ private struct StudioStoragePrintReview: View {
                         .font(labelFont).fixedSize(horizontal: false, vertical: true)
                     }
                     filamentMapping(plan)
+                    skipSection()
                     Text("Bed leveling: Auto · Flow dynamics calibration: Auto" + (plan.twoNozzles ? " · Nozzle offset calibration: Auto" : "") + " · Timelapse: Off")
                         .font(labelFont).foregroundStyle(StudioColor.textSecondary)
                     Label("The printer will heat and move as soon as it accepts the job. Check that the build plate is clear and the plate type matches the file.",
@@ -3024,7 +3062,9 @@ private struct StudioStoragePrintReview: View {
                     Button {
                         sending = true
                         task = Task {
-                            await store.startPrint(item, plateIndex: plate.index, choices: choices, device: device, hotends: hotends)
+                            let skipped = store.skipCatalog(item, plate: plate.index)?.objects.filter { preSkip.contains($0.id) } ?? []
+                            await store.startPrint(item, plateIndex: plate.index, choices: choices, device: device, hotends: hotends,
+                                                   preSkip: skipped)
                             sending = false
                             close()
                         }
@@ -3047,6 +3087,38 @@ private struct StudioStoragePrintReview: View {
         .onDisappear { hotendRequest = nil; hotendTask?.cancel() }
         .interactiveDismissDisabled(sending)
         .accessibilityIdentifier("storage.print.review")
+    }
+
+    /// LOCAL (PadSlice): pick objects to leave out. The printer accepts a skip
+    /// only while printing, so the app sends it once the print starts.
+    @ViewBuilder private func skipSection() -> some View {
+        if let catalog = store.skipCatalog(item, plate: plate.index), catalog.objects.count > 1 {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Skip objects").font(.subheadline.weight(.semibold))
+                Text("Turn on objects to leave out. PadSlice skips them as soon as the printer starts printing. At least one object must print.")
+                    .font(labelFont).foregroundStyle(StudioColor.textSecondary).fixedSize(horizontal: false, vertical: true)
+                ForEach(catalog.objects) { object in
+                    let on = preSkip.contains(object.id)
+                    Toggle(isOn: Binding(get: { on }, set: { value in
+                        if value { preSkip.insert(object.id) } else { preSkip.remove(object.id) }
+                    })) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(object.name).font(labelFont.weight(.semibold))
+                            Text("Object \(object.id)").font(labelFont).foregroundStyle(StudioColor.textSecondary)
+                        }
+                    }
+                    // The last object still printing can't be turned off.
+                    .disabled(!on && preSkip.count + 1 >= catalog.objects.count)
+                    .accessibilityIdentifier("storage.print.skip.\(object.id)")
+                }
+                if !preSkip.isEmpty {
+                    Text("\(preSkip.count) of \(catalog.objects.count) objects will be skipped.")
+                        .font(labelFont).foregroundStyle(StudioColor.accentText)
+                }
+            }
+            .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+            .background(StudioColor.surface, in: RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous))
+        }
     }
 
     private func filamentMapping(_ plan: StudioStoragePrintPlan) -> some View {

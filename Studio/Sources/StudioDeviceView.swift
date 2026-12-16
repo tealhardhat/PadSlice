@@ -1576,6 +1576,11 @@ struct StudioDeviceView: View {
                             .frame(minHeight: 44)
                     }
                     .accessibilityIdentifier("device.job.skipObjects")
+                    if let status = device.preSkipStatus {
+                        Text(status).studioFont(.caption).foregroundStyle(StudioColor.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("device.job.preSkipStatus")
+                    }
                 }
                 if needsIdentity && !device.waitingForStop {
                     Button { device.recheckStopIdentity() } label: {

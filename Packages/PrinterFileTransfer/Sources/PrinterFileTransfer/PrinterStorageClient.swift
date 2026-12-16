@@ -20,6 +20,10 @@ import FTPListingProtocol
 /// except the read-only listing fallback when a command is not implemented.
 /// There is no rename, overwrite, upload, directory removal or recursion.
 public final class PrinterStorageClient: @unchecked Sendable {
+    /// LOCAL (PadSlice) diagnostics: every control command (the PASS argument
+    /// masked) and reply, for the app's Diagnostics log. nil = off.
+    nonisolated(unsafe) public static var trace: (@Sendable (String) -> Void)?
+
     public static let defaultDownloadLimit: Int64 = 200 * 1024 * 1024
     public static let maximumDownloadLimit: Int64 = 1 << 30
     public static let maximumListingBytes = 2 * 1024 * 1024
@@ -350,9 +354,9 @@ final class StorageEngine {
 
     func download(_ file: PrinterStoragePath, output: ExclusiveOutputFile, maximum: Int64,
                   progress: @Sendable (PrinterStorageProgress) -> Void) throws -> PrinterStorageDownloadReceipt {
-        guard let argument = file.commandArgument else { throw failure(.invalidInput) }
+        guard file.commandArgument != nil else { throw failure(.invalidInput) }
         try protectData()
-        let declared = try size(argument)
+        let (argument, declared) = try sizedArgument(file)
         if let declared, declared > maximum { throw failure(.tooLarge) }
         var digest = SHA256(), received: Int64 = 0, reported: Int64 = 0
         var pending: [UInt8] = []
@@ -386,9 +390,9 @@ final class StorageEngine {
     private struct PrefixFilled: Error {}
 
     func prefix(_ file: PrinterStoragePath, limit: Int) throws -> PrinterStoragePrefix {
-        guard let argument = file.commandArgument, limit > 0 else { throw failure(.invalidInput) }
+        guard file.commandArgument != nil, limit > 0 else { throw failure(.invalidInput) }
         try protectData()
-        let declared = try size(argument)
+        let (argument, declared) = try sizedArgument(file)
         var collected: [UInt8] = []
         collected.reserveCapacity(Int(min(Int64(limit), declared ?? Int64(limit))))
         do {
@@ -423,6 +427,19 @@ final class StorageEngine {
 
     private func protectData() throws {
         for command in ["PBSZ 0", "PROT P", "TYPE I"] { try send(command); try expect([200], try reply()) }
+    }
+
+    /// LOCAL (PadSlice): the argument this server knows the file by, with its
+    /// SIZE. "./path" first; some printers' servers (P1S) answer 550 for it,
+    /// so "/path" is tried once more before the file counts as missing.
+    private func sizedArgument(_ file: PrinterStoragePath) throws -> (String, Int64?) {
+        guard let primary = file.commandArgument else { throw failure(.invalidInput) }
+        do { return (primary, try size(primary)) }
+        catch let error as TransferFailure where error.code == .remoteRejected && replyCode == 550 {
+            let alternate = "/" + file.relativePath
+            PrinterStorageClient.trace?("SIZE 550 for \(primary); trying \(alternate)")
+            return (alternate, try size(alternate))
+        }
     }
 
     /// SIZE in bytes, or nil when the server doesn't implement it.
@@ -492,7 +509,11 @@ final class StorageEngine {
 
     private func reply() throws -> StorageReply {
         try check(); try phaseDeadline()
-        if !queued.isEmpty { let next = queued.removeFirst(); replyCode = next.code; return next }
+        if !queued.isEmpty {
+            let next = queued.removeFirst(); replyCode = next.code
+            PrinterStorageClient.trace?("<- \(next.code) \(next.lines.first.map { String($0.prefix(160)) } ?? "")")
+            return next
+        }
         var buffer = [UInt8](repeating: 0, count: 4096)
         while true {
             try check()
@@ -503,6 +524,7 @@ final class StorageEngine {
             guard let first = replies.first else { continue }
             queued.append(contentsOf: replies.dropFirst())
             replyCode = first.code
+            PrinterStorageClient.trace?("<- \(first.code) \(first.lines.first.map { String($0.prefix(160)) } ?? "")")
             return first
         }
     }
@@ -515,6 +537,7 @@ final class StorageEngine {
         guard command.utf8.count < 4094, !command.utf8.contains(10), !command.utf8.contains(13), !command.utf8.contains(0) else {
             throw failure(.invalidInput)
         }
+        PrinterStorageClient.trace?("-> " + (command.hasPrefix("PASS ") ? "PASS ****" : command))
         var wire = Array((command + "\r\n").utf8)
         defer { _ = wire.withUnsafeMutableBytes { $0.initializeMemory(as: UInt8.self, repeating: 0) } }
         if command.hasPrefix("DELE ") {

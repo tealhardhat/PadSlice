@@ -21,6 +21,14 @@ enum StudioDiag {
         append(line)
     }
 
+    /// Every call is written (no change filter): protocol traces repeat lines.
+    static func trace(_ key: String, _ text: String) {
+        let stamp = String(format: "%.3f", ProcessInfo.processInfo.systemUptime)
+        let line = "PFDIAG \(stamp) \(key): \(text)\n"
+        FileHandle.standardError.write(Data(line.utf8))
+        append(line)
+    }
+
     // MARK: Rolling log file (LOCAL, PadSlice): the in-app Diagnostics log.
 
     /// ~1 MB current file plus one older file; the newest lines survive app exits.
