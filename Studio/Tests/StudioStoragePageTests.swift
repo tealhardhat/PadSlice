@@ -424,7 +424,8 @@ import XCTest
         let single = [StudioBridgePrintSlot(amsID: 0, slotID: 1, material: "PETG", color: "2850E0FF", filamentID: "GFG02", extruder: 1)]
         func context(_ model: String) -> StudioStoragePrinterContext {
             StudioStoragePrinterContext(homeNetwork: true, idle: true, printerIsH2C: false, printerModel: model, slots: single,
-                                        nozzlesReported: false, toolheadDiameters: [:], hasHotendRack: false, otherPrintBlocks: nil)
+                                        nozzlesReported: false, toolheadDiameters: [:], singleNozzleDiameter: 0.4,
+                                        hasHotendRack: false, otherPrintBlocks: nil)
         }
         for (model, code, flow) in [("Bambu Lab P1S", "C12", 0), ("Bambu Lab P2S", "N7", 2)] {
             // No filament_maps (older slicers): fine with one nozzle.
@@ -444,6 +445,25 @@ import XCTest
             plate: plate(model: "C12", diameters: [0.4], maps: [1]),
             context: { var c = context("Bambu Lab P1S"); c.slots = []; return c }())
         XCTAssertEqual(empty.problems, ["No loaded slot has PETG."])
+
+        // The printer's nozzle must match the plate, as the printer's own 0500-803C warning checks.
+        let p2s = plate(model: "N7", diameters: [0.4], maps: [1])
+        func check(_ change: (inout StudioStoragePrinterContext) -> Void, _ edit: (inout StudioStorageModelInfo.Plate) -> Void = { _ in }) -> [String] {
+            var c = context("Bambu Lab P2S"); change(&c)
+            var p = p2s; edit(&p)
+            return StudioStoragePrintPlan.build(path: path("Benchy.gcode.3mf"), fileName: "Benchy.gcode.3mf", plate: p, context: c).problems
+        }
+        XCTAssertEqual(check { $0.singleNozzleDiameter = 0.6 },
+                       ["The plate needs a 0.4 mm nozzle; the printer has 0.6 mm. Change the nozzle setting on the printer or slice again."])
+        XCTAssertEqual(check { $0.singleNozzleDiameter = nil }, ["The printer hasn't reported its nozzle yet."])
+        let highFlow: (inout StudioStorageModelInfo.Plate) -> Void = { p in
+            p.filaments = p.filaments.map { var f = $0; f.flow = 1; return f }
+        }
+        XCTAssertEqual(check({ $0.singleNozzleFlow = 0 }, highFlow),
+                       ["The plate was sliced for a High Flow nozzle; the printer is set to Standard. Change the nozzle setting on the printer or slice again."])
+        XCTAssertEqual(check({ $0.singleNozzleFlow = 1 }, highFlow), [])
+        // A printer that doesn't report its flow type is checked by size only.
+        XCTAssertEqual(check({ $0.singleNozzleFlow = nil }, highFlow), [])
     }
 
     // MARK: Store against the in-memory USB stick

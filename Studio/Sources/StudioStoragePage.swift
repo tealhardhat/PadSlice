@@ -618,6 +618,10 @@ struct StudioStoragePrinterContext: Equatable {
     var nozzlesReported = false
     /// Toolhead nozzle diameter by printer position (0 right, 1 left).
     var toolheadDiameters: [Int: Double] = [:]
+    /// LOCAL: the single nozzle a one-nozzle printer (P1S, P2S) reports: its
+    /// diameter, and its flow (0 Standard, 1 High Flow, 3 TPU High Flow) when known.
+    var singleNozzleDiameter: Double?
+    var singleNozzleFlow: Int?
     var hasHotendRack = false
     /// Another print (Print sheet ledger, or a storage print) still needs checking.
     var otherPrintBlocks: String?
@@ -750,10 +754,35 @@ struct StudioStoragePrintPlan {
                 } else { problems.append(plate.routingProblem ?? StudioStorageRouting.unavailable) }
             }
         }
+        if !twoNozzles, let needed = plate.nozzleDiameters.first, printerCodes != nil, printerName != "Bambu Lab H2C" {
+            if let fitted = context.singleNozzleDiameter {
+                if abs(fitted - needed) > 0.001 {
+                    problems.append("The plate needs a \(millimetres(needed)) mm nozzle; the printer has \(millimetres(fitted)) mm. Change the nozzle setting on the printer or slice again.")
+                } else if let fittedFlow = context.singleNozzleFlow, let neededFlow = singleNozzleFlow(plate), fittedFlow != neededFlow {
+                    problems.append("The plate was sliced for a \(flowName(neededFlow)) nozzle; the printer is set to \(flowName(fittedFlow)). Change the nozzle setting on the printer or slice again.")
+                }
+            } else if context.homeNetwork {
+                problems.append("The printer hasn't reported its nozzle yet.")
+            }
+        }
         return StudioStoragePrintPlan(path: path, fileName: fileName, plate: plate, filaments: filaments,
             candidates: candidates, projectFilamentCount: count, twoNozzles: twoNozzles, needsNozzleMapping: needsMapping,
             nozzleMapping: needsMapping ? nozzleMapping : nil, problems: problems.reduce(into: []) { if !$0.contains($1) { $0.append($1) } })
     }
+}
+
+extension StudioStoragePrintPlan {
+    /// The flow type a one-nozzle plate was sliced for, when the file says so
+    /// consistently (nozzle entries first, then per-filament volume types).
+    static func singleNozzleFlow(_ plate: StudioStorageModelInfo.Plate) -> Int? {
+        let flows = Set(plate.routingNozzles.map(\.flow)).union(plate.filaments.compactMap(\.flow))
+        return flows.count == 1 ? flows.first : nil
+    }
+    static func flowName(_ flow: Int) -> String {
+        switch flow { case 1: return "High Flow"; case 3: return "TPU High Flow"; default: return "Standard" }
+    }
+    /// StudioPrinterNozzle.flowName as a slice_info volume type code.
+    static func flowCode(_ name: String?) -> Int? { StudioStorageRouting.flow(name) }
 }
 
 struct StudioStoragePrintJob: Equatable, Identifiable {
@@ -1443,6 +1472,10 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
             if let position = nozzle.position, let diameter = nozzle.diameter { context.toolheadDiameters[position] = diameter }
         }
         context.hasHotendRack = snapshot?.nozzles.contains { $0.location == "rack" } == true
+        if let hardware = try? device.printerSyncInventory(.printer), hardware.nozzles.count <= 1 {
+            context.singleNozzleDiameter = hardware.legacyNozzleDiameter ?? hardware.nozzles.first?.diameter
+            context.singleNozzleFlow = hardware.legacyNozzleDiameter == nil ? StudioStoragePrintPlan.flowCode(hardware.nozzles.first?.flowName) : nil
+        }
         context.otherPrintBlocks = otherPrintBlocker()
         return context
     }

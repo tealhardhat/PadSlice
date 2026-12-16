@@ -175,6 +175,11 @@ struct StudioHMSDictionary: Sendable {
     private static let textO1E = load(from: .main, prefix: "239")
 
     static func forPrinter(serial: String?, model: String?, product: String? = nil) -> StudioHMSDictionary {
+        // LOCAL: the P2S (and other newer models) can omit printer_type in
+        // push_status; their version reply's product name then names the model.
+        let model = model ?? product.flatMap { name in
+            ["N6", "N7", "N9", "N10", "O1C", "O1D", "O1S", "O1E"].first { StudioDevicePresentation.exactModelName(code: $0) == name }
+        }
         guard let serial, let model, let exact = StudioDevicePresentation.exactModelName(code: model),
               product == nil || product == exact || product == model else { return unavailable }
         let base = model.hasSuffix("-V2") ? String(model.dropLast(3)) : model

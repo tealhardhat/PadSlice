@@ -971,9 +971,17 @@ struct StudioPrinterSyncObservedInventory: Equatable, Sendable {
         return result
     }
 
+    /// LOCAL: single-nozzle models whose system presets all inherit fdm_bbl_3dp_001_common
+    /// (one nozzle, physical_extruder_map ["0"]). Used only when no profile catalog is
+    /// loaded (the iPhone, print from storage); a loaded catalog always decides.
+    private static let singleNozzleModels: Set<String> = ["Bambu Lab P1P", "Bambu Lab P1S", "Bambu Lab P2S"]
+
     private static func topology(model: String, catalog: ProfileCatalogState) throws -> (count: Int, map: [Int]) {
         let variants = catalog.printers.filter { $0.system == true && $0.printerModel == model }
-        guard let first = variants.first else { throw StudioPrinterSyncError.noPrinterPreset }
+        guard let first = variants.first else {
+            if catalog.printers.isEmpty, singleNozzleModels.contains(model) { return (1, [0]) }
+            throw StudioPrinterSyncError.noPrinterPreset
+        }
         let map = first.physicalExtruderMap, count = first.nozzleCount
         guard (1...2).contains(count), map.count == count, Set(map).count == count, map.allSatisfy({ $0 >= 0 }),
               variants.allSatisfy({ preset in
