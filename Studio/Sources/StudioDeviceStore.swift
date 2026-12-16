@@ -159,52 +159,98 @@ import PrinterFileTransfer
     /// No default: an FTPS filename is not proof of the current in-memory project.
     /// A future adapter must authenticate and bind the current-project file tunnel.
     var currentProjectTransportFactory: StudioSkipObjectsStore.Factory?
-    /// LOCAL (PadSlice): objects chosen on Review print, skipped once this
-    /// printer reports the print (task name and plate) running.
+    /// LOCAL (PadSlice): objects chosen on Review print. Sent as soon as this printer reports
+    /// the print (task name and plate) running: a P1S accepted a skip during heating and
+    /// leveling and never printed those objects (16 Dec 2026). If the printer hasn't reported
+    /// them skipped 30 s later, they are sent once more at layer 2 of this print (OpenBu
+    /// sends skips from layer 2). Layer numbers count only when a report names them after
+    /// the first send: a delta keeps the previous print's last layer until it changes.
     struct PreSkip: Equatable {
         let taskName: String
         let plate: Int
         let objects: [StudioSkipObject]
         let createdAt: Date
+        var firstSentUptime: TimeInterval? = nil
+        var retriedUptime: TimeInterval? = nil
     }
     private(set) var pendingPreSkip: PreSkip?
     @Published private(set) var preSkipStatus: String?
+    /// layer_num as reported after the first send (this print's own layer).
+    private var preSkipLayer: Int?
+    private var preSkipSending = false
 
     func schedulePreSkip(_ value: PreSkip) {
-        pendingPreSkip = value
-        preSkipStatus = "Will skip " + value.objects.map(\.name).joined(separator: ", ") + " once layer 2 starts. Keep PadSlice open until then."
+        pendingPreSkip = value; preSkipLayer = nil
+        preSkipStatus = "Will skip " + names(value) + " as soon as the print starts. Keep PadSlice open until this says Skipped."
         StudioDiag.trace("skipObjects.pre", "scheduled task=\(value.taskName) plate=\(value.plate) ids=\(value.objects.map(\.id))")
         firePreSkipIfReady()
     }
-    func cancelPreSkip() { pendingPreSkip = nil; preSkipStatus = nil }
+    func cancelPreSkip() { pendingPreSkip = nil; preSkipStatus = nil; preSkipLayer = nil }
+    private func names(_ value: PreSkip) -> String { value.objects.map(\.name).joined(separator: ", ") }
+
+    /// Called for every report while a pre-chosen skip is pending.
+    private func observePreSkipLayer(_ raw: [String: PrinterJSON]?) {
+        guard pendingPreSkip?.firstSentUptime != nil, let layer = raw?["layer_num"]?.nonnegativeInteger else { return }
+        preSkipLayer = layer
+    }
 
     private func firePreSkipIfReady() {
-        guard let pending = pendingPreSkip else { return }
-        if Date().timeIntervalSince(pending.createdAt) > 6 * 3600 {
-            pendingPreSkip = nil; preSkipStatus = nil; return
-        }
-        // Layer 2 or later, as OpenBu does: a skip sent during heating, leveling or the
-        // first layer may be ignored by the printer.
-        let layer = snapshot?.currentLayer ?? 0
-        guard let context = skipObjectsContext, context.task.state == "RUNNING", layer >= 2,
+        guard var pending = pendingPreSkip, !preSkipSending else { return }
+        if Date().timeIntervalSince(pending.createdAt) > 6 * 3600 { cancelPreSkip(); return }
+        guard let context = skipObjectsContext, context.task.state == "RUNNING",
               context.subtaskName == pending.taskName, context.plate == pending.plate else {
-            StudioDiag.log("skipObjects.pre.wait", "phase=\(phase) layer=\(layer) sub=\(skipObjectsContext?.subtaskName ?? "nil") plate=\(skipObjectsContext.map { String($0.plate) } ?? "nil") why=\(skipObjectsWhy)")
+            StudioDiag.log("skipObjects.pre.wait", "phase=\(phase) sub=\(skipObjectsContext?.subtaskName ?? "nil") plate=\(skipObjectsContext.map { String($0.plate) } ?? "nil") why=\(skipObjectsWhy)")
             return
         }
-        pendingPreSkip = nil
-        StudioDiag.trace("skipObjects.pre", "layer \(layer); sending ids=\(pending.objects.map(\.id))")
+        let wanted = Set(pending.objects.map(\.id))
+        if wanted.isSubset(of: context.skipped) {
+            StudioDiag.trace("skipObjects.pre", "confirmed: printer reports \(wanted.sorted()) skipped")
+            preSkipStatus = "Skipped " + names(pending) + "."
+            pendingPreSkip = nil; preSkipLayer = nil
+            return
+        }
+        let now = uptime()
+        guard let first = pending.firstSentUptime else {
+            pending.firstSentUptime = now; pendingPreSkip = pending; preSkipLayer = nil
+            sendPreSkip(pending, context: context, retry: false)
+            return
+        }
+        if let retried = pending.retriedUptime {
+            if now - retried > 90 {
+                StudioDiag.trace("skipObjects.pre", "no confirmation 90 s after the retry; giving up")
+                preSkipStatus = "The printer hasn't confirmed skipping " + names(pending) + ". Check the print, or use Skip objects."
+                pendingPreSkip = nil; preSkipLayer = nil
+            }
+            return
+        }
+        let layer = preSkipLayer ?? 0
+        guard now - first >= 30, layer >= 2 else {
+            StudioDiag.log("skipObjects.pre.retryWait", "waited \(Int(now - first))s layer=\(preSkipLayer.map(String.init) ?? "not reported")")
+            return
+        }
+        pending.retriedUptime = now; pendingPreSkip = pending
+        skipObjects.releaseForRetry(jobKey: context.jobKey)
+        sendPreSkip(pending, context: context, retry: true)
+    }
+
+    private func sendPreSkip(_ pending: PreSkip, context: StudioSkipObjectsContext, retry: Bool) {
+        let layer = preSkipLayer
+        StudioDiag.trace("skipObjects.pre", (retry ? "retry at layer \(layer.map(String.init) ?? "?")" : "print started") +
+                         "; sending ids=\(pending.objects.map(\.id))")
+        preSkipSending = true
         Task { @MainActor [weak self] in
             guard let self else { return }
+            defer { preSkipSending = false }
             skipObjects.loadLocal(current: context) { current in
                 StudioSkipObjectsSources.sliceInfo(serialSHA256: current.task.printerSerialSHA256, reportedFile: current.task.filename,
                                                    taskName: current.subtaskName)
             }
-            guard skipObjects.catalog != nil else {
+            guard let catalog = skipObjects.catalog else {
                 preSkipStatus = "Couldn't skip the chosen objects: " + (skipObjects.message ?? "the object list isn't available.") + " Use Skip objects."
                 StudioDiag.trace("skipObjects.pre", "FAILED load: \(skipObjects.message ?? "nil")")
-                return
+                pendingPreSkip = nil; return
             }
-            let known = Set(skipObjects.catalog!.objects.map(\.id))
+            let known = Set(catalog.objects.map(\.id))
             skipObjects.selection = Set(pending.objects.map(\.id)).intersection(known).subtracting(context.skipped)
             do {
                 let review = try skipObjects.review(current: skipObjectsContext)
@@ -212,11 +258,14 @@ import PrinterFileTransfer
                     guard let self else { return }
                     _ = try await self.sendControlCommand(fields)
                 }
-                preSkipStatus = "Skipped " + review.objects.map(\.name).joined(separator: ", ") + ". " + (skipObjects.message ?? "")
+                preSkipStatus = retry
+                    ? "Sent the skip again at layer \(layer.map(String.init) ?? "2"). Waiting for the printer to confirm…"
+                    : "Skip sent as the print started. Waiting for the printer to confirm…"
                 StudioDiag.trace("skipObjects.pre", "sent: \(skipObjects.message ?? "nil")")
             } catch {
                 preSkipStatus = "Couldn't skip the chosen objects: " + error.localizedDescription + " Use Skip objects."
                 StudioDiag.trace("skipObjects.pre", "FAILED review: \(error.localizedDescription)")
+                pendingPreSkip = nil
             }
         }
     }
@@ -2360,7 +2409,10 @@ import PrinterFileTransfer
                                   isFull: result.h2cEvent?.report?.kind == .full)
         }
         // LOCAL: after this report's freshness is settled.
-        if pendingPreSkip != nil { firePreSkipIfReady() }
+        if pendingPreSkip != nil {
+            observePreSkipLayer(report.tree?["print"]?.object)
+            firePreSkipIfReady()
+        }
     }
 
     /// LOCAL (PadSlice): a P1P/P1S on the local network. Between full reports (rate-limited to

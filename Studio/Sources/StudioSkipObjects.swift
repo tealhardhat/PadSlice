@@ -402,6 +402,14 @@ enum StudioSkipObjectsCommand {
         return StudioSkipObjectsReview(binding: current.binding, jobKey: current.jobKey, catalogSHA256: catalog.sha256,
                                        objects: catalog.objects.filter { selection.contains($0.id) }.sorted { $0.id < $1.id })
     }
+    /// LOCAL (PadSlice): lets a pre-chosen skip that the printer hasn't confirmed be sent
+    /// one more time (StudioDeviceStore.firePreSkipIfReady, at layer 2). Only that caller.
+    func releaseForRetry(jobKey: String) {
+        unresolved.removeValue(forKey: jobKey)
+        consumed = consumed.filter { !$0.hasPrefix(jobKey + "|") }
+        try? persist()
+    }
+
     func send(_ reviewed: StudioSkipObjectsReview, current: @escaping @MainActor () -> StudioSkipObjectsContext?,
               publish: @escaping @MainActor ([String: Any]) async throws -> Void) async {
         do {

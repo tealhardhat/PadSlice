@@ -2721,7 +2721,10 @@ private struct StudioStorageDetailSheet: View {
         // LOCAL: keep the readings Review print checks fresh while a readable file is shown.
         .task(id: download?.info != nil) {
             guard download?.info != nil else { return }
-            await StudioStorageFreshReport.keep(device: device) { review != nil }
+            // Not while Review print runs its own, nor once the printer is busy (nothing to start).
+            await StudioStorageFreshReport.keep(device: device) {
+                review != nil || !StudioLANPrinter.idleStates.contains((device.snapshot?.state ?? "").uppercased())
+            }
         }
         .modifier(StudioStorageDeleteAlert(item: $pendingDelete, printerName: compact ? device.endpoint?.displayName : nil) {
             store.delete($0, device: device)
@@ -3105,7 +3108,7 @@ private struct StudioStoragePrintReview: View {
         if let catalog = store.skipCatalog(item, plate: plate.index), catalog.objects.count > 1 {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Skip objects").font(.subheadline.weight(.semibold))
-                Text("Turn on objects to leave out. PadSlice skips them once the printer reaches layer 2 (their first layer still prints). Keep PadSlice open until then. At least one object must print.")
+                Text("Turn on objects to leave out. PadSlice skips them as soon as the print starts, and again at layer 2 if the printer hasn't confirmed. Keep PadSlice open until the Printer tab says Skipped. At least one object must print.")
                     .font(labelFont).foregroundStyle(StudioColor.textSecondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(catalog.objects) { object in
                     let on = preSkip.contains(object.id)
