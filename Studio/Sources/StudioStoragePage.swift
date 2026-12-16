@@ -3085,8 +3085,26 @@ private struct StudioStoragePrintReview: View {
             hotendRequest = nil; hotendTask?.cancel(); hotendTask = nil; hotends = nil; hotendError = nil
         }
         .onDisappear { hotendRequest = nil; hotendTask?.cancel() }
+        .task { await keepPrinterReportFresh() }
         .interactiveDismissDisabled(sending)
         .accessibilityIdentifier("storage.print.review")
+    }
+
+    /// LOCAL (PadSlice): the printer check needs readings under 30 s old. Printers that
+    /// send only changed fields between full reports (P1P/P1S) let them age out, and full
+    /// reports are otherwise limited to one per 5 minutes. While this screen is open, ask
+    /// for a print-review report (the same 10 s-cooldown read the slicer's print screen
+    /// uses) whenever the last full report is over 20 s old.
+    private func keepPrinterReportFresh() async {
+        while !Task.isCancelled {
+            if !sending, let session = device.directPrintReadSession {
+                let age = device.printFullReceipt.map { ProcessInfo.processInfo.systemUptime - $0.receivedUptime } ?? .infinity
+                if age > 20, let decision = device.requestDirectPrintStatus(.review, session: session) {
+                    StudioDiag.trace("storage.review.report", "last full report \(age.isFinite ? String(Int(age)) + "s" : "none") ago: \(decision)")
+                }
+            }
+            try? await Task.sleep(for: .seconds(2))
+        }
     }
 
     /// LOCAL (PadSlice): pick objects to leave out. The printer accepts a skip

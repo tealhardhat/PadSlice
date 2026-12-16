@@ -2260,6 +2260,15 @@ import PrinterFileTransfer
                 printerSerialSHA256: serialSHA256(endpoint.serial),
                 receipt: receipt, report: job)
         }
+        // LOCAL (PadSlice): on the local network a delta omits gcode_state while it is
+        // unchanged (P1P/P1S send nothing else between full reports), so the shown state
+        // expired after 30 s and the printer screen said "Status out of date". A delta with
+        // content in this session, whose merged state is the shown state, renews it.
+        if localNetworkDeltas, h2cReceiptAccepted, result.deltaHasContent, result.jobReport?.presentFields.contains(.state) != true,
+           let shown = lastDisplayState, result.mergedPrint?["gcode_state"]?.text == shown.value,
+           receipt.receivedUptime >= shown.uptime {
+            lastDisplayState = (value: shown.value, uptime: receipt.receivedUptime, receivedAt: receipt.receivedAt)
+        }
         if h2cReceiptAccepted, let endpoint {
             // LOCAL: the same normalization Stop uses. P2S/H2C local jobs report
             // job_id "0" beside a real task_id, and P1-series LAN prints report no
