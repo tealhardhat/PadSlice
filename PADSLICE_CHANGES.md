@@ -6,7 +6,7 @@ Tested printers: Bambu Lab P1S and P2S on the local network. Behavior on other p
 
 ## 15 December 2026
 
-- Renamed the iPad/iPhone app to PadSlice with its own icon and a green accent color. Licenses, notices and credits are unchanged; About says "Based on Polyform Slicer". The bundle identifier, targets and module names are unchanged.
+- Renamed the iPad/iPhone app to PadSlice with its own icon and a green accent color, only so this build can be told apart from the official Polyform Slicer app when both are installed on the same iPad and iPhone. It is not meant to rebrand or replace Polyform Slicer. Licenses, notices and credits are unchanged; About says "Based on Polyform Slicer". The bundle identifier, targets and module names are unchanged.
 - P1S local printing: fixed file upload (passive-mode fallback and the data connection's TLS close).
 - P1S: Stop is available as soon as a local print starts.
 - P1P/P1S: live camera (the printer's LAN JPEG stream).
