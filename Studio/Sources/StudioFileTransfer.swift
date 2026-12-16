@@ -266,6 +266,12 @@ extension StudioFileSending {
     }
 
     func cancel() { sender?.invalidate(); work?.cancel() }
+    /// LOCAL (PadSlice): settles every transfer still blocking (not the one running now).
+    @discardableResult func clearStuck() -> Int {
+        let stuck = records.filter { $0.blocks && $0.id != activeID }.map(\.id)
+        for id in stuck { update(id) { if $0.state == .uploading { $0.state = .uncertain }; $0.acknowledged = true } }
+        return stuck.count
+    }
     func acknowledge(_ id: UUID) {
         guard activeID != id, records.first(where: { $0.id == id })?.controllerID == nil else { return }
         update(id) { if $0.state == .uncertain { $0.acknowledged = true } }

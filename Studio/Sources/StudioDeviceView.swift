@@ -316,6 +316,8 @@ struct StudioDeviceView: View {
 
     var body: some View {
         controlsWorkspace
+        // LOCAL (PadSlice): a stuck print record blocks new prints; clear it from here.
+        .safeAreaInset(edge: .top, spacing: 0) { StudioStuckPrintsBar() }
         .onChange(of: device.phase) { old, new in connectionChanged(from: old, to: new) }
         // A source change stops the old stream. Only after its cleanup may the
         // new source play: by Play, or by the owner's saved choice (once per source).
@@ -2999,3 +3001,68 @@ private struct StudioDeviceActionsWithAlerts: View {
     }
 }
 #endif
+
+/// LOCAL (PadSlice): shown on every printer's status screen while a print PadSlice started
+/// (from Files or the Print sheet) or a file transfer is still blocking new prints.
+/// "I checked the printer" settles them all; nothing is resent.
+struct StudioStuckPrintsBar: View {
+    var body: some View {
+        if let lan = StudioLANPrinter.appInstance {
+            StudioStuckPrintsWithLAN(storage: .shared, lan: lan)
+        } else {
+            StudioStuckPrintsCard(lines: StudioStuckPrintsCard.lines(storage: .shared, lan: nil))
+                .modifier(StudioStuckPrintsStorageObserver(storage: .shared))
+        }
+    }
+}
+
+private struct StudioStuckPrintsWithLAN: View {
+    @ObservedObject var storage: StudioStorageStore
+    @ObservedObject var lan: StudioLANPrinter
+    @ObservedObject var transfers: StudioFileTransferStore
+    init(storage: StudioStorageStore, lan: StudioLANPrinter) {
+        self.storage = storage; self.lan = lan; self.transfers = lan.fileTransfers
+    }
+    var body: some View { StudioStuckPrintsCard(lines: StudioStuckPrintsCard.lines(storage: storage, lan: lan)) }
+}
+
+private struct StudioStuckPrintsStorageObserver: ViewModifier {
+    @ObservedObject var storage: StudioStorageStore
+    func body(content: Content) -> some View { content }
+}
+
+private struct StudioStuckPrintsCard: View {
+    let lines: [String]
+    @MainActor static func lines(storage: StudioStorageStore, lan: StudioLANPrinter?) -> [String] {
+        var out: [String] = []
+        if let job = storage.printJob, job.blocks { out.append("Files: " + job.fileName + " (" + job.headline.lowercased() + ")") }
+        if let lan {
+            if let job = lan.blockingJob { out.append("Print sheet: " + job.taskName) }
+            else if lan.watchingJob != nil { out.append("Print sheet: a print is still being watched") }
+            if lan.fileTransfers.blockingRecord != nil { out.append("A file transfer still needs checking") }
+        }
+        return out
+    }
+    var body: some View {
+        if !lines.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("A print PadSlice sent is still waiting, so new prints are blocked.")
+                    .studioFont(.footnote, weight: .semibold).fixedSize(horizontal: false, vertical: true)
+                ForEach(lines, id: \.self) {
+                    Text("• " + $0).studioFont(.caption).foregroundStyle(StudioColor.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button("I checked the printer") {
+                    StudioStorageStore.shared.clearStuckPrintJobs()
+                    StudioLANPrinter.appInstance?.clearStuck()
+                }
+                .buttonStyle(.studioSecondary)
+                .accessibilityIdentifier("device.stuck.clear")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(StudioColor.window)
+            .accessibilityIdentifier("device.stuckPrints")
+        }
+    }
+}

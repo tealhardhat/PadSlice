@@ -531,6 +531,29 @@ extension StudioLANStartWatch.Report {
     private var macFollowToken: UUID?
     private let macPollDelay: @Sendable (TimeInterval) async -> Void
 
+    /// LOCAL (PadSlice): the app's own instance, for the Printer screen's "I checked the printer".
+    nonisolated(unsafe) static weak var appInstance: StudioLANPrinter?
+
+    /// LOCAL (PadSlice): "I checked the printer" on the Printer screen. Stops the start watch
+    /// and settles every print and file transfer still blocking new ones (not one being sent
+    /// right now). Claims nothing about those prints and never resends them.
+    func clearStuck() {
+        watchTask?.cancel(); watchTask = nil; watchingJob = nil
+        let inFlight = isSending ? startingJob?.id : nil
+        var cleared = 0
+        for index in jobs.indices where jobs[index].blocks && jobs[index].id != inFlight {
+            if [.uploading, .sending, .sent, .uploadingToMac, .submitting].contains(jobs[index].state) { jobs[index].state = .uncertain }
+            jobs[index].acknowledged = true
+            if jobs[index].route == .viaMac { jobs[index].settledOnIPad = true }
+            recordOutcome(index)
+            missingOnMac.remove(jobs[index].id)
+            cleared += 1
+        }
+        try? persist()
+        let transfers = fileTransfers.clearStuck()
+        StudioDiag.trace("stuck.clear", "print sheet jobs cleared=\(cleared) transfers=\(transfers)")
+    }
+
     var latest: StudioLANPrintJob? { jobs.last }
     var blockingJob: StudioLANPrintJob? { jobs.last(where: \.blocks) }
 
@@ -538,7 +561,9 @@ extension StudioLANStartWatch.Report {
     /// or rewrite the normal app's durable print history during an offline tour.
     static func application(environment: [String: String] = ProcessInfo.processInfo.environment) -> StudioLANPrinter {
         guard let session = environment["STUDIO_UI_TEST_SESSION"].flatMap(UUID.init(uuidString:)) else {
-            return StudioLANPrinter()
+            let printer = StudioLANPrinter()
+            appInstance = printer
+            return printer
         }
         let root = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("StudioUITests", isDirectory: true)

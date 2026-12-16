@@ -1774,7 +1774,15 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
                 guard self.printBinding(device) == binding else { continue }
                 guard device.statusIsFresh, let snapshot = device.snapshot, snapshot.state != nil else { continue }
                 var report = StudioLANStartWatch.Report(snapshot)
-                if let reported = snapshot.gcodeFile { report.gcodeFile = Self.reportNamesFile(reported, path: path) ? marker : "" }
+                if let reported = snapshot.gcodeFile {
+                    // LOCAL (PadSlice): a printer running a 3MF reports the plate inside it
+                    // ("plate_1.gcode", P2S) with the task name in subtask_name, so the watch
+                    // never saw this file start and blocked Files printing for 25 minutes.
+                    let plate = self.printJob?.plateIndex ?? 0
+                    let plateFile = reported == "plate_\(plate).gcode" || reported.hasSuffix("/plate_\(plate).gcode")
+                    report.gcodeFile = Self.reportNamesFile(reported, path: path) || (plateFile && snapshot.jobName == taskName)
+                        ? marker : ""
+                }
                 switch watch.observe(report) {
                 case .completed?:
                     self.updateJob(id, .completed, "The printer reported completion before a running status was seen.")
@@ -1800,6 +1808,26 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         job.acknowledged = true
         do { try printHistory.update(job); printJob = job }
         catch { printHistoryIssue = StudioStoragePrintHistory.unavailable }
+    }
+
+    /// LOCAL (PadSlice): "I checked the printer" on the Printer screen. Settles every print
+    /// from storage still blocking new ones, whatever its state. Claims nothing about the
+    /// print and never resends it.
+    func clearStuckPrintJobs() {
+        watchTask?.cancel(); watchTask = nil
+        var cleared = 0
+        func settle(_ job: inout StudioStoragePrintJob) {
+            if job.state == .sending || job.state == .accepted { job.state = .uncertain }
+            job.acknowledged = true
+            job.detail = "Cleared on the Printer screen after checking the printer."
+        }
+        for record in printHistory.records {
+            guard var job = record.job, job.blocks else { continue }
+            settle(&job); try? printHistory.update(job); cleared += 1
+            if printJob?.id == job.id { printJob = job }
+        }
+        if var job = printJob, job.blocks { settle(&job); try? printHistory.update(job); printJob = job; cleared += 1 }
+        StudioDiag.trace("stuck.clear", "storage jobs cleared=\(cleared)")
     }
 
     func dismissPrintJob() {
@@ -2951,6 +2979,23 @@ private struct StudioStorageDetailSheet: View {
                         .font(labelFont).foregroundStyle(StudioColor.textSecondary)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("storage.detail.printUnavailable")
+                    }
+                    // LOCAL (PadSlice): the earlier print that blocks this one, with its own
+                    // button, instead of only a reason (its notice can be hidden by this sheet).
+                    if let job = store.printJob, job.blocks {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(job.state == .accepted ? "Waiting for \(job.fileName) to start on the printer." : job.headline + ": \(job.fileName)")
+                                .font(labelFont.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                            if let detail = job.detail {
+                                Text(detail).font(labelFont).foregroundStyle(StudioColor.textSecondary).fixedSize(horizontal: false, vertical: true)
+                            }
+                            if job.state == .uncertain && !job.acknowledged {
+                                Button("I checked the printer") { store.acknowledgePrintJob() }
+                                    .buttonStyle(.studioSecondary)
+                                    .accessibilityIdentifier("storage.detail.job.acknowledge")
+                            }
+                        }
+                        .accessibilityIdentifier("storage.detail.blockingJob")
                     }
                 }
             } else if download?.problem != nil {
