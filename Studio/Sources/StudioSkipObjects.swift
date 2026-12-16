@@ -42,6 +42,8 @@ struct StudioSkipObjectsContext: Equatable, Sendable {
     let supportsSkip: Bool
     let supportsProjectFiles: Bool
     let ordinaryFDM: Bool
+    /// LOCAL: the report's subtask_name (the task name the starting app chose).
+    var subtaskName: String? = nil
     var binding: String { task.fingerprint + "|plate:" + String(plate) }
     /// Keeps uncertainty across a new MQTT session for the same physical job.
     var jobKey: String {
@@ -69,12 +71,13 @@ struct StudioSkipObjectsContext: Equatable, Sendable {
         let previous = previous?.task.fingerprint == task.fingerprint ? previous : nil
         guard let report = root["print"]?.object, report["command"]?.text == "push_status" else { return previous }
         let relevant = ["job_id", "task_id", "gcode_file", "gcode_state", "plate_idx", "s_obj", "fun", "print_type", "job_attr", "subtask_name"]
-        guard relevant.contains(where: { report[$0] != nil }) || report["device"]?.object?["type"] != nil else { return previous }
+        guard relevant.contains(where: { report[$0] != nil }) || report["device"]?.object?["type"] != nil else {
+            return previous
+        }
         let fun = report["fun"]?.text
-        StudioDiag.log("skipObjects.report", "plate=\(report["plate_idx"] != nil) s_obj=\(report["s_obj"]?.array?.count.description ?? "nil") " +
-            "fun=\(fun.map { _ in "yes" } ?? "nil") skipBit=\(fun.flatMap { StudioFlagBits.hex($0, bit: 49) }.map(String.init) ?? "nil") " +
-            "device.type=\(report["device"]?.object?["type"] != nil) print_type=\(report["print_type"]?.text ?? "nil") " +
-            "sameReport=\(task.receivedAt == receipt.receivedAt) state=\(task.state)")
+        lastNote = "plate=\(report["plate_idx"] != nil) s_obj=\(report["s_obj"]?.array?.count.description ?? "nil") " +
+            "skipBit=\(fun.flatMap { StudioFlagBits.hex($0, bit: 49) }.map(String.init) ?? "nil") " +
+            "type=\(report["device"]?.object?["type"] != nil) print_type=\(report["print_type"]?.text ?? "nil") same=\(task.receivedAt == receipt.receivedAt)"
         guard task.receivedAt == receipt.receivedAt, task.receivedUptime == receipt.receivedUptime,
               let plate = integer(report["plate_idx"]), (1...36).contains(plate),
               let entries = report["s_obj"]?.array, entries.count <= 64,
@@ -92,9 +95,14 @@ struct StudioSkipObjectsContext: Equatable, Sendable {
             && !task.filename.contains("auto_cali_for_user") && !task.filename.contains("extrusion_cali")
             // Bambu turns skipping off for every calibration print (GCode.cpp:2584).
             && !StudioFlowDynamicsMode.isCalibrationJob(report["subtask_name"]?.text)
-        return Self(task: task, plate: plate, skipped: skipped, supportsSkip: supportsSkip,
-                    supportsProjectFiles: supportsFiles, ordinaryFDM: ordinary)
+        var result = Self(task: task, plate: plate, skipped: skipped, supportsSkip: supportsSkip,
+                          supportsProjectFiles: supportsFiles, ordinaryFDM: ordinary)
+        result.subtaskName = report["subtask_name"]?.nonemptyText ?? previous?.subtaskName
+        return result
     }
+
+    /// LOCAL: the last report check, shown on the skip screen while it can't load.
+    nonisolated(unsafe) static var lastNote = "no report checked"
 
     fileprivate static func integer(_ value: PrinterJSON?) -> Int? {
         guard case .number(let text, true)? = value else { return nil }
@@ -443,19 +451,26 @@ enum StudioSkipObjectsSources {
     /// Saves the object list of a sliced 3MF about to print on this printer
     /// under the name it has on the printer. A file without one is ignored.
     @discardableResult
-    static func record(archive: URL, printerSerial: String, printerFileName: String) -> Bool {
+    static func record(archive: URL, printerSerial: String, printerFileName: String, taskName: String? = nil) -> Bool {
         guard !printerSerial.isEmpty, !fileName(printerFileName).isEmpty,
               let zip = try? StudioStorageZip(url: archive),
               let xml = try? zip.data("Metadata/slice_info.config", limit: 4 << 20), !xml.isEmpty else { return false }
-        return record(sliceInfo: xml, serialSHA256: serialSHA256(printerSerial), printerFileName: printerFileName)
+        return record(sliceInfo: xml, serialSHA256: serialSHA256(printerSerial), printerFileName: printerFileName, taskName: taskName)
     }
 
+    /// Printers running a 3MF report gcode_file as the plate inside it
+    /// ("plate_1.gcode"), so the task name (subtask_name) is the second key.
+    private static func taskKey(_ name: String) -> String { "task:" + name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
     @discardableResult
-    static func record(sliceInfo: Data, serialSHA256: String, printerFileName: String) -> Bool {
-        let file = directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: printerFileName) + ".xml")
+    static func record(sliceInfo: Data, serialSHA256: String, printerFileName: String, taskName: String? = nil) -> Bool {
+        var files = [directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: printerFileName) + ".xml")]
+        if let taskName, !taskName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            files.append(directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: taskKey(taskName)) + ".xml"))
+        }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try sliceInfo.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            for file in files { try sliceInfo.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
             prune()
             StudioDiag.log("skipObjects.record", "saved list for \(fileName(printerFileName)) bytes=\(sliceInfo.count)")
             return true
@@ -465,10 +480,13 @@ enum StudioSkipObjectsSources {
         }
     }
 
-    static func sliceInfo(serialSHA256: String, reportedFile: String) -> Data? {
-        let file = directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: reportedFile) + ".xml")
-        let data = try? Data(contentsOf: file)
-        StudioDiag.log("skipObjects.lookup", "\(fileName(reportedFile)) found=\(data != nil)")
+    static func sliceInfo(serialSHA256: String, reportedFile: String, taskName: String? = nil) -> Data? {
+        func read(_ name: String) -> Data? {
+            try? Data(contentsOf: directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: name) + ".xml"))
+        }
+        var data = read(reportedFile)
+        if data == nil, let taskName, !taskName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { data = read(taskKey(taskName)) }
+        StudioDiag.log("skipObjects.lookup", "\(fileName(reportedFile)) task=\(taskName ?? "nil") found=\(data != nil)")
         return data
     }
 

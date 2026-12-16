@@ -159,6 +159,22 @@ import PrinterFileTransfer
     /// No default: an FTPS filename is not proof of the current in-memory project.
     /// A future adapter must authenticate and bind the current-project file tunnel.
     var currentProjectTransportFactory: StudioSkipObjectsStore.Factory?
+    /// LOCAL: why skipObjectsContext is nil, for the skip screen.
+    var skipObjectsWhy: String {
+        let task = taskTracker.task, obs = skipObjectsObservation
+        var parts = ["fresh=\(statusIsFresh)", "sub=\(acceptedSubscription)", "task=\(task?.state ?? "nil")",
+                     "taskFresh=\(task?.isFresh(at: date(), uptime: uptime()) ?? false)",
+                     "current=\(currentTaskIdentity != nil)", "obs=\(obs?.task.state ?? "nil")"]
+        if let obs, let task {
+            parts.append("sameJob=\(obs.task.fingerprint == task.fingerprint)")
+            parts.append("sameTime=\(obs.task.receivedAt == task.receivedAt && obs.task.receivedUptime == task.receivedUptime)")
+            parts.append("plate=\(obs.plate) skip=\(obs.supportsSkip) fdm=\(obs.ordinaryFDM)")
+        }
+        parts.append("file=" + (task.map { StudioSkipObjectsSources.fileName($0.filename) } ?? "nil"))
+        parts.append("task=" + (obs?.subtaskName ?? "nil"))
+        parts.append("last: " + StudioSkipObjectsContext.lastNote)
+        return parts.joined(separator: " ")
+    }
     var skipObjectsContext: StudioSkipObjectsContext? {
         guard let task = currentTaskIdentity, let value = skipObjectsObservation,
               task.fingerprint == value.task.fingerprint, task.state == value.task.state,
@@ -2182,9 +2198,16 @@ import PrinterFileTransfer
                 receipt: receipt, report: job)
         }
         if h2cReceiptAccepted, let endpoint {
-            taskTracker.consume(result.jobReport, session: generation,
+            // LOCAL: the same normalization Stop uses. P2S/H2C local jobs report
+            // job_id "0" beside a real task_id, and P1-series LAN prints report no
+            // numbers at all; without this the current print is never identified
+            // (Skip objects, print pictures, plate).
+            let rawPrint = report.tree?["print"]?.object ?? [:]
+            let job = result.jobReport.map { $0.forStop(rawPrint) ?? $0 }
+            let unnumbered = !connectionUsesRemoteAccess && ["C11", "C12"].contains(observedPrinterSyncInventory?.modelCode ?? "")
+            taskTracker.consume(job, session: generation,
                 serialSHA256: serialSHA256(endpoint.serial), receivedAt: receipt.receivedAt,
-                receivedUptime: receipt.receivedUptime)
+                receivedUptime: receipt.receivedUptime, unnumberedLANPrinter: unnumbered)
         } else { taskTracker.reset() }
         if !h2cReceiptAccepted || taskTracker.task == nil { phoneAlert = nil }
         else if report.tree?["print"]?.object?["command"]?.text == "push_status", let update = result.update {

@@ -61,6 +61,12 @@ struct StudioSkipObjectsSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("skipObjects.status")
                     }
+                    if store.catalog == nil {
+                        // LOCAL: technical details while the list can't load.
+                        Text(device.skipObjectsWhy).font(.caption2.monospaced()).foregroundStyle(StudioColor.textMuted)
+                            .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    }
+
                     Button("Refresh current objects") {
                         if let task = device.currentTaskIdentity { device.refreshTaskStatus(after: task) }
                         Task { await load() }
@@ -107,9 +113,10 @@ struct StudioSkipObjectsSheet: View {
             return
         }
         let context = device.skipObjectsContext
-        StudioDiag.log("skipObjects.open", context.map { "plate=\($0.plate) skip=\($0.supportsSkip) files=\($0.supportsProjectFiles) fdm=\($0.ordinaryFDM) state=\($0.task.state) skipped=\($0.skipped.count)" } ?? "no context")
+        StudioDiag.log("skipObjects.open", context == nil ? device.skipObjectsWhy : "ok plate=\(context!.plate) task=\(context!.subtaskName ?? "nil")")
         store.loadLocal(current: context) { current in
-            StudioSkipObjectsSources.sliceInfo(serialSHA256: current.task.printerSerialSHA256, reportedFile: current.task.filename)
+            StudioSkipObjectsSources.sliceInfo(serialSHA256: current.task.printerSerialSHA256, reportedFile: current.task.filename,
+                                               taskName: current.subtaskName)
         }
     }
 }

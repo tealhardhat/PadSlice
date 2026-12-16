@@ -60,6 +60,10 @@ import XCTest
         XCTAssertEqual(StudioSkipObjectsSources.sliceInfo(serialSHA256: serial, reportedFile: "/sdcard/Parts.gcode.3mf"), xml())
         XCTAssertNil(StudioSkipObjectsSources.sliceInfo(serialSHA256: String(repeating: "b", count: 64), reportedFile: "Parts.gcode.3mf"))
         XCTAssertNil(StudioSkipObjectsSources.sliceInfo(serialSHA256: serial, reportedFile: "Other.gcode.3mf"))
+        // A running 3MF is reported as its plate ("plate_1.gcode"); the task name finds it.
+        XCTAssertTrue(StudioSkipObjectsSources.record(sliceInfo: xml(), serialSHA256: serial, printerFileName: "Husky.gcode.3mf", taskName: "Husky"))
+        XCTAssertEqual(StudioSkipObjectsSources.sliceInfo(serialSHA256: serial, reportedFile: "plate_1.gcode", taskName: "Husky"), xml())
+        XCTAssertNil(StudioSkipObjectsSources.sliceInfo(serialSHA256: serial, reportedFile: "plate_1.gcode", taskName: "Other"))
 
         let store = StudioSkipObjectsStore()
         // A printer that can't serve its own project file can still skip.
