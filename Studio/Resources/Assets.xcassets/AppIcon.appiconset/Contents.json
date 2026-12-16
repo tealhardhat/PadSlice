@@ -1,22 +1,10 @@
 {
   "images": [
     {
-      "filename": "StudioIcon.png",
+      "filename": "PadSlice-icon-1024.png",
       "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024"
-    },
-    {
-      "filename": "StudioIcon-Dark.png",
-      "idiom": "universal",
-      "platform": "ios",
-      "size": "1024x1024",
-      "appearances": [
-        {
-          "appearance": "luminosity",
-          "value": "dark"
-        }
-      ]
     }
   ],
   "info": {

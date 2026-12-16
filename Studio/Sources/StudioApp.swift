@@ -5,7 +5,7 @@ enum StudioBuildInfo {
     static var label: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "StudioReleaseVersion") as? String ?? "Development"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
-        return "Polyform Slicer \(version) · Build \(build)"
+        return "PadSlice \(version) · Build \(build)"
     }
 }
 

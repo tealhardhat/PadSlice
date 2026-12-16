@@ -3012,7 +3012,7 @@ private struct StudioDocumentTitleMenu: View, Equatable {
                     .accessibilityIdentifier("document.print-plate")
             }
             Section {
-                Button("About Polyform Slicer", systemImage: "info.circle") { showsVersion = true }
+                Button("About PadSlice", systemImage: "info.circle") { showsVersion = true }
                     .accessibilityIdentifier("app.version")
             }
         } label: {

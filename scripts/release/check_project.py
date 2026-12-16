@@ -43,10 +43,10 @@ def validate(root):
         if (info.get(key) != "$(MARKETING_VERSION)"
                 or not re.search(r"^\s*" + key + r":\s*\$\(MARKETING_VERSION\)\s*$", spec, re.M)):
             errors.append(f"{key} must use the Apple target marketing version")
-    if info.get("CFBundleDisplayName") != "Polyform Slicer":
-        errors.append("The Apple app display name must be Polyform Slicer")
-    if not re.search(r"^\s*CFBundleDisplayName:\s*Polyform Slicer\s*$", spec, re.M):
-        errors.append("XcodeGen would change the Polyform Slicer display name")
+    if info.get("CFBundleDisplayName") != "PadSlice":
+        errors.append("The Apple app display name must be PadSlice")
+    if not re.search(r"^\s*CFBundleDisplayName:\s*PadSlice\s*$", spec, re.M):
+        errors.append("XcodeGen would change the PadSlice display name")
     if info.get("CFBundleVersion") != "$(CURRENT_PROJECT_VERSION)":
         errors.append("Apple build number is not supplied by the target")
 

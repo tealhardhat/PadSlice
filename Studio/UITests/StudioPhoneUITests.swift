@@ -1574,7 +1574,7 @@ import UIKit
         let entry = item("app.settings.license")
         reveal(entry)
         entry.tap()
-        let alert = app.alerts["About Polyform Slicer"]
+        let alert = app.alerts["About PadSlice"]
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
         let notice = alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "GNU AGPL v3")).firstMatch
         XCTAssertTrue(notice.exists)

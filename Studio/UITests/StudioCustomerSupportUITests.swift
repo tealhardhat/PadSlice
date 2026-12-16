@@ -372,7 +372,7 @@ import XCTest
         let preview = app.descendants(matching: .any)["support.preview"].firstMatch
         reveal(preview, in: app)
         XCTAssertTrue(preview.label.contains(phone ? "iPhone" : "iPad"))
-        XCTAssertTrue(preview.label.contains("Polyform Slicer"))
+        XCTAssertTrue(preview.label.contains("PadSlice"))
         XCTAssertFalse(preview.label.contains("Studio test printer"))
         XCTAssertEqual(receipt.value as? String, "Ready")
         let form = app.collectionViews[phone ? "phone.settings" : "app.settings.form"]

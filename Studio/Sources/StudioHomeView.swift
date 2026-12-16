@@ -300,7 +300,7 @@ struct StudioHomeView: View {
 
     private var heading: some View {
         VStack(alignment: .leading, spacing: StudioSpace.x8) {
-            Text("Polyform Slicer").font(.caption.weight(.semibold)).foregroundStyle(StudioColor.accentText)
+            Text("PadSlice").font(.caption.weight(.semibold)).foregroundStyle(StudioColor.accentText)
             Text("Projects").font(.largeTitle.weight(.bold)).foregroundStyle(StudioColor.textPrimary)
         }
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)

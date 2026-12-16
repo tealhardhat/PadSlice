@@ -49,7 +49,7 @@ import UIKit
         continueAfterFailure = false
         let app = launch()
         app.buttons["document.actions"].tap()
-        let about = app.buttons["About Polyform Slicer"]
+        let about = app.buttons["About PadSlice"]
         XCTAssertTrue(about.waitForExistence(timeout: 10))
         about.tap()
         let alert = app.alerts.firstMatch

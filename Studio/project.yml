@@ -111,7 +111,7 @@ targets:
     info:
       path: Info.plist
       properties:
-        CFBundleDisplayName: Polyform Slicer
+        CFBundleDisplayName: PadSlice
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         StudioReleaseVersion: $(MARKETING_VERSION)
@@ -222,8 +222,8 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         UIApplicationSupportsIndirectInputEvents: true
         NSBonjourServices: ["_studio-pair._tcp"]
-        NSCameraUsageDescription: Polyform Slicer uses the camera to scan the pairing code shown on your Mac.
-        NSLocalNetworkUsageDescription: Polyform Slicer connects to your printer and your paired controller to show printer status and send print jobs on your local network.
+        NSCameraUsageDescription: PadSlice uses the camera to scan the pairing code shown on your Mac.
+        NSLocalNetworkUsageDescription: PadSlice connects to your printer and your paired controller to show printer status and send print jobs on your local network.
         UISupportedInterfaceOrientations~ipad:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight

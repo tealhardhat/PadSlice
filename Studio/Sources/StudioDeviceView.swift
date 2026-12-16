@@ -2759,7 +2759,7 @@ struct StudioLocalNetworkSettingsButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(StudioPressStyle(fill: .neutral, radius: StudioRadius.control))
-        .help("Open Polyform Slicer's page in Settings to allow Local Network access")
+        .help("Open PadSlice's page in Settings to allow Local Network access")
         .accessibilityIdentifier(identifier)
     }
 }

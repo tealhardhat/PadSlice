@@ -295,7 +295,7 @@ import UIKit
             let breadcrumb = app.buttons[fixtureFolder + ", Actions Menu"]
             if !breadcrumb.exists {
                 location("On My iPad")
-                location("Polyform Slicer")
+                location("PadSlice")
                 location(fixtureFolder)
             }
             XCTAssertTrue(breadcrumb.waitForExistence(timeout: 10), "The picker is in this run's isolated local folder")
