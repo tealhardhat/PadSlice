@@ -9,7 +9,9 @@ import XCTest
 /// against the in-memory USB stick. No network and no printer.
 @MainActor final class StudioStoragePageTests: XCTestCase {
     func testStoredStartEligibilityIsSeparateFromProjectPrint() {
-        XCTAssertNil(StudioStoragePrintPlan.storageStartHint(model: "Bambu Lab H2C"))
+        for name in ["Bambu Lab H2C", "Bambu Lab P1S", "Bambu Lab P2S"] {
+            XCTAssertNil(StudioStoragePrintPlan.storageStartHint(model: name), name)
+        }
         for name in ["Bambu Lab A1 mini", "Bambu Lab X2D", "Bambu Lab H3C"] {
             XCTAssertTrue(StudioStoragePrintPlan.storageStartHint(model: name)?.contains("editable project") == true)
         }
@@ -395,7 +397,7 @@ import XCTest
         }
         XCTAssertEqual(problems(plate(), ready(), at: "cache/Benchy.gcode.3mf"), [StudioStoragePrintPlan.inFolderText])
         XCTAssertEqual(problems(plate(gcode: false), ready()), [StudioStoragePrintPlan.noGcodeText])
-        XCTAssertEqual(problems(plate(model: "C12"), ready()), ["This plate was sliced for another printer model (C12), not the H2C."])
+        XCTAssertEqual(problems(plate(model: "C12"), ready()), ["This plate was sliced for another printer model (P1S), not the H2C."])
         XCTAssertEqual(problems(plate(model: nil), ready()), ["The file doesn't say which printer it was sliced for."])
         XCTAssertEqual(problems(plate(), ready { $0.homeNetwork = false }), ["Connect to this printer with a current storage and control session to print from storage."])
         XCTAssertEqual(problems(plate(), ready { $0.idle = false }), [StudioLANPrintError.printerBusy.errorDescription!])
@@ -413,7 +415,35 @@ import XCTest
         XCTAssertEqual(problems(right, ready()), [StudioStorageRouting.unavailable])
         XCTAssertEqual(problems(plate(dynamic: true), ready()), [StudioStorageRouting.unavailable])
         XCTAssertEqual(problems(right, ready { $0.hasHotendRack = false }), [StudioStorageRouting.unavailable])
-        XCTAssertTrue(problems(plate(), ready { $0.printerIsH2C = false }).contains("Print from storage is only available for the H2C."))
+        XCTAssertTrue(problems(plate(), ready { $0.printerIsH2C = false }).contains("Print from storage is only available for the H2C, P1S and P2S."))
+        XCTAssertTrue(problems(plate(), ready { $0.printerModel = "Bambu Lab A1" }).contains("Print from storage is only available for the H2C, P1S and P2S."))
+    }
+
+    /// LOCAL: P1S and P2S start single-nozzle plates sliced for their own model.
+    func testP1SAndP2SStartTheirOwnSingleNozzlePlates() {
+        let single = [StudioBridgePrintSlot(amsID: 0, slotID: 1, material: "PETG", color: "2850E0FF", filamentID: "GFG02", extruder: 1)]
+        func context(_ model: String) -> StudioStoragePrinterContext {
+            StudioStoragePrinterContext(homeNetwork: true, idle: true, printerIsH2C: false, printerModel: model, slots: single,
+                                        nozzlesReported: false, toolheadDiameters: [:], hasHotendRack: false, otherPrintBlocks: nil)
+        }
+        for (model, code, flow) in [("Bambu Lab P1S", "C12", 0), ("Bambu Lab P2S", "N7", 2)] {
+            // No filament_maps (older slicers): fine with one nozzle.
+            let plan = StudioStoragePrintPlan.build(path: path("Benchy.gcode.3mf"), fileName: "Benchy.gcode.3mf",
+                plate: plate(model: code, diameters: [0.4], maps: []), context: context(model))
+            XCTAssertTrue(plan.canPrint, model + ": " + plan.problems.joined(separator: " | "))
+            XCTAssertFalse(plan.twoNozzles)
+            let fields = StudioStorageCommand.projectFile(plan, printerModel: model)
+            XCTAssertEqual(fields["ams_mapping"] as? [Int], [1])
+            XCTAssertEqual(fields["extrude_cali_flag"] as? Int, flow, model)
+            XCTAssertEqual(fields["nozzle_offset_cali"] as? Int, 0)
+        }
+        let wrong = StudioStoragePrintPlan.build(path: path("Benchy.gcode.3mf"), fileName: "Benchy.gcode.3mf",
+            plate: plate(model: "N7", diameters: [0.4], maps: [1]), context: context("Bambu Lab P1S"))
+        XCTAssertEqual(wrong.problems, ["This plate was sliced for another printer model (P2S), not the P1S."])
+        let empty = StudioStoragePrintPlan.build(path: path("Benchy.gcode.3mf"), fileName: "Benchy.gcode.3mf",
+            plate: plate(model: "C12", diameters: [0.4], maps: [1]),
+            context: { var c = context("Bambu Lab P1S"); c.slots = []; return c }())
+        XCTAssertEqual(empty.problems, ["No loaded slot has PETG."])
     }
 
     // MARK: Store against the in-memory USB stick

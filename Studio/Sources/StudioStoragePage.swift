@@ -41,17 +41,30 @@ enum StudioStorageCommand {
     }
     /// H2C printer_type codes (resources/printers/O1C*.json).
     static let h2cModels: Set<String> = ["O1C", "O1C2", "O1C2-V2"]
+    /// LOCAL: printers that may start a stored file, with the printer_type codes
+    /// (resources/printers/*.json) a plate must be sliced for. P1S and P2S take the
+    /// same local project_file their LAN prints from the Print sheet already use.
+    static let startModels: [String: Set<String>] = [
+        "Bambu Lab H2C": h2cModels,
+        "Bambu Lab P1S": ["C12"],
+        "Bambu Lab P2S": ["N7", "N7-V2"],
+    ]
+    /// LOCAL: the P1 series has no flow dynamics calibration (see StudioPrintSheet.p1SeriesPrinter): Off.
+    static func flowCalibration(printerModel: String?) -> Int {
+        ["Bambu Lab P1S", "Bambu Lab P1P"].contains(printerModel ?? "") ? 0 : 2
+    }
 
     /// Bambu's project_file for a file already on the USB stick, with the
     /// app's option encoding (StudioProjectFile): bed leveling, flow and
     /// nozzle-offset calibration Auto, timelapse off. A current reviewed
     /// printer hotend assignment is attached when this plate needs one.
-    static func projectFile(_ plan: StudioStoragePrintPlan) -> [String: Any] {
+    static func projectFile(_ plan: StudioStoragePrintPlan, printerModel: String? = nil) -> [String: Any] {
         let arrays = StudioBridgePrintPlan.mappingArrays(projectFilamentCount: plan.projectFilamentCount, used: plan.filaments)
         let request = StudioProjectFileRequest(taskName: taskName(plan.fileName), plateIndex: plan.plate.index,
             amsMapping: arrays.v0, amsMapping2: arrays.v1, nozzleMapping: plan.nozzleMapping,
             useAMS: plan.filaments.contains { $0.slot.map { !$0.isExternal } ?? false },
-            bedLeveling: 2, flowCalibration: 2, nozzleOffsetCalibration: plan.twoNozzles ? 2 : 0, timelapse: false)
+            bedLeveling: 2, flowCalibration: flowCalibration(printerModel: printerModel),
+            nozzleOffsetCalibration: plan.twoNozzles ? 2 : 0, timelapse: false)
         return StudioProjectFile.fields(request, file: plan.path.relativePath)
     }
 
@@ -598,6 +611,8 @@ struct StudioStoragePrinterContext: Equatable {
     var idle = false
     /// nil when the printer hasn't said which model it is.
     var printerIsH2C: Bool?
+    /// The connected printer's model name ("Bambu Lab P1S"); nil when not reported.
+    var printerModel: String?
     /// Loaded AMS slots / spools; nil when no live inventory is available.
     var slots: [StudioBridgePrintSlot]?
     var nozzlesReported = false
@@ -636,8 +651,8 @@ struct StudioStoragePrintPlan {
         guard let model, !model.isEmpty else {
             return "Waiting for the printer model. You can still download the file."
         }
-        guard model != "Bambu Lab H2C" else { return nil }
-        return "Only H2C can start stored files from this app. To print on this printer, open the editable project on iPad, slice the plate and choose Print."
+        guard StudioStorageCommand.startModels[model] == nil else { return nil }
+        return "Only H2C, P1S and P2S can start stored files from this app. To print on this printer, open the editable project on iPad, slice the plate and choose Print."
     }
 
     static let inFolderText = "Print from storage isn't available yet for files in folders. Polyform Slicer only starts files in the root folder of printer storage."
@@ -652,23 +667,31 @@ struct StudioStoragePrintPlan {
         var problems: [String] = []
         if path.components.count != 1 { problems.append(inFolderText) }
         if !plate.hasGcode { problems.append(noGcodeText) }
-        if let reason = plate.routingProblem { problems.append(reason) }
+        let twoNozzles = plate.nozzleDiameters.count == 2
+        // Nozzle routing metadata matters only with two nozzles; other routing problems always count.
+        if let reason = plate.routingProblem, twoNozzles || reason != StudioStorageRouting.unavailable { problems.append(reason) }
+        let printerName = context.printerModel ?? (context.printerIsH2C == true ? "Bambu Lab H2C" : nil)
+        let printerCodes = printerName.flatMap { StudioStorageCommand.startModels[$0] }
         if let model = plate.printerModelID, !model.isEmpty {
-            if !StudioStorageCommand.h2cModels.contains(model) {
-                problems.append("This plate was sliced for another printer model (\(model)), not the H2C.")
+            if let printerCodes, !printerCodes.contains(model) {
+                let printer = printerName.map { $0.replacingOccurrences(of: "Bambu Lab ", with: "") } ?? "this printer"
+                let sliced = StudioDevicePresentation.exactModelName(code: model)?.replacingOccurrences(of: "Bambu Lab ", with: "") ?? model
+                problems.append("This plate was sliced for another printer model (\(sliced)), not the \(printer).")
             }
         } else { problems.append("The file doesn't say which printer it was sliced for.") }
-        if context.printerIsH2C == false { problems.append("Print from storage is only available for the H2C.") }
+        if context.printerIsH2C == false && context.printerModel == nil || printerName != nil && printerCodes == nil {
+            problems.append("Print from storage is only available for the H2C, P1S and P2S.")
+        } else if printerName == nil { problems.append("Waiting for the printer model.") }
         if !context.homeNetwork { problems.append("Connect to this printer with a current storage and control session to print from storage.") }
         else if !context.idle { problems.append(StudioLANPrintError.printerBusy.errorDescription ?? "The printer is busy.") }
         if let other = context.otherPrintBlocks { problems.append(other) }
         if let file = context.fileProblem { problems.append(file) }
 
-        let twoNozzles = plate.nozzleDiameters.count == 2
         if plate.nozzleDiameters.isEmpty { problems.append("The file doesn't list its nozzle diameter.") }
         let count = max(plate.filamentMaps.count, plate.filaments.map(\.id).max() ?? 0)
         if count > 32 || Set(plate.filaments.map(\.id)).count != plate.filaments.count ||
-            !plate.filaments.allSatisfy({ plate.filamentMaps.indices.contains($0.id - 1) && (1...2).contains(plate.filamentMaps[$0.id - 1]) }) {
+            !plate.filaments.allSatisfy({ (!twoNozzles && plate.filamentMaps.isEmpty) ||
+                (plate.filamentMaps.indices.contains($0.id - 1) && (1...2).contains(plate.filamentMaps[$0.id - 1])) }) {
             problems.append(StudioStorageRouting.unavailable)
         }
         var filaments = plate.filaments.sorted { $0.id < $1.id }.map { filament -> StudioBridgePrintFilament in
@@ -695,7 +718,9 @@ struct StudioStoragePrintPlan {
                 }
             }
             for filament in filaments where filament.slot == nil {
-                problems.append("No loaded slot on the \(side(filament.extruder)) nozzle has \(filament.material.isEmpty ? "this filament" : filament.material).")
+                let material = filament.material.isEmpty ? "this filament" : filament.material
+                problems.append(twoNozzles ? "No loaded slot on the \(side(filament.extruder)) nozzle has \(material)."
+                                           : "No loaded slot has \(material).")
             }
         } else {
             problems.append("Your " + StudioDeviceWord.name + " needs a live report from the printer (" + (StudioDeviceWord.name == "iPhone" ? "Printer" : "Device") + " tab) to match filaments to AMS slots.")
@@ -1407,7 +1432,8 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         let browserCurrent = browser?.isCurrent(for: device) ?? false
         context.homeNetwork = browserCurrent && printBinding(device) != nil
         context.idle = StudioLANPrinter.idleStates.contains((snapshot?.state ?? "").uppercased())
-        context.printerIsH2C = device.projectPrinterModel == "Bambu Lab H2C"
+        context.printerModel = device.projectPrinterModel
+        context.printerIsH2C = context.printerModel.map { $0 == "Bambu Lab H2C" }
         context.slots = (try? device.printerSyncInventory(.filaments))?.slots.map { slot in
             StudioBridgePrintSlot(amsID: slot.amsID, slotID: slot.trayID, material: slot.material, color: slot.color,
                                   filamentID: slot.filamentID, extruder: slot.logicalExtruder)
@@ -1440,8 +1466,15 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
                       device: StudioDeviceStore, filaments: [StudioBridgePrintFilament]) -> StudioStorageHotendReview? {
         guard let binding = printBinding(device), let download = downloads[item.path], fileProblem(item.path) == nil,
               download.info?.plates.contains(plate) == true, let inventory = try? device.printerSyncInventory(.printer),
-              let ams = try? device.printerSyncInventory(.filaments), let report = try? device.reportedNozzlesForMapping(),
-              inventory.binding == ams.binding, StudioPrintHotendChoice.unambiguous(inventory.nozzles, replacementTarget: report.replacementTarget) else { return nil }
+              let ams = try? device.printerSyncInventory(.filaments), inventory.binding == ams.binding else { return nil }
+        // LOCAL: a single-nozzle plate (P1S, P2S) has no hotend to assign; the same
+        // printer and AMS inventory still pins the review until the send.
+        if plate.nozzleDiameters.count < 2 {
+            return .init(binding: binding, archiveSHA256: download.sha256, plate: plate, inventory: inventory, ams: ams,
+                         filaments: filaments, replacementTarget: nil)
+        }
+        guard let report = try? device.reportedNozzlesForMapping(),
+              StudioPrintHotendChoice.unambiguous(inventory.nozzles, replacementTarget: report.replacementTarget) else { return nil }
         return .init(binding: binding, archiveSHA256: download.sha256, plate: plate, inventory: inventory, ams: ams,
                      filaments: filaments, replacementTarget: report.replacementTarget)
     }
@@ -1594,7 +1627,8 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         // The durable sending record now exists. This is the sole submission;
         // a later launch restores uncertainty and cannot replay this command.
         do {
-            let reply = try await device.sendControlCommand(StudioStorageCommand.projectFile(plan), envelope: "print", timeout: 20)
+            let reply = try await device.sendControlCommand(StudioStorageCommand.projectFile(plan, printerModel: device.projectPrinterModel),
+                                                            envelope: "print", timeout: 20)
             guard (reply["result"] as? String)?.lowercased() == "success" else {
                 updateJob(id, .uncertain, "The printer's answer wasn't a clear yes. Check the printer's screen; Polyform Slicer won't resend it.")
                 return
@@ -2694,7 +2728,7 @@ private struct StudioStorageDetailSheet: View {
                 if let plate = selectedPlate {
                     if let seconds = plate.predictionSeconds { row("Print time", StudioStorageText.duration(seconds)) }
                     if let grams = plate.weightGrams { row("Weight", String(format: "%.2f g", grams)) }
-                    if let model = plate.printerModelID, !model.isEmpty { row("Sliced for", StudioStorageCommand.h2cModels.contains(model) ? "Bambu Lab H2C (\(model))" : model) }
+                    if let model = plate.printerModelID, !model.isEmpty { row("Sliced for", StudioDevicePresentation.exactModelName(code: model).map { "\($0) (\(model))" } ?? model) }
                     if !plate.nozzleDiameters.isEmpty {
                         row("Nozzles", plate.nozzleDiameters.count == 2
                             ? "Left \(StudioStoragePrintPlan.millimetres(plate.nozzleDiameters[0])) mm · Right \(StudioStoragePrintPlan.millimetres(plate.nozzleDiameters[1])) mm"
@@ -2903,7 +2937,7 @@ private struct StudioStoragePrintReview: View {
                             Text(item.name).font(.headline).lineLimit(2)
                             Text("Plate \(plate.index)" + (plate.predictionSeconds.map { " · " + StudioStorageText.duration($0) } ?? "") +
                                  (plate.weightGrams.map { " · " + String(format: "%.2f g", $0) } ?? ""))
-                            Text("Printer: " + (device.snapshot?.printerName ?? device.endpoint?.displayName ?? "H2C"))
+                            Text("Printer: " + (device.snapshot?.printerName ?? device.endpoint?.displayName ?? "this printer"))
                             if plan.twoNozzles {
                                 Text("Nozzles: left \(StudioStoragePrintPlan.millimetres(plate.nozzleDiameters[0])) mm, right \(StudioStoragePrintPlan.millimetres(plate.nozzleDiameters[1])) mm")
                             }
