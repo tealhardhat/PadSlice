@@ -42,13 +42,17 @@ final class StudioStatusRequestLimiter: @unchecked Sendable {
         return .sent
     }
 
-    func request(serial: String, authenticatedH2CHint: Bool = false) -> Decision {
+    /// `newSession` (LOCAL, PadSlice): the first request of a newly subscribed session. It has
+    /// no baseline, and a P1-series printer sends only deltas, so a deferred request left the
+    /// app unable to read the printer for up to 5 minutes after iOS closed the connection in
+    /// the background. Allowed once the last request is at least 60 s old.
+    func request(serial: String, authenticatedH2CHint: Bool = false, newSession: Bool = false) -> Decision {
         lock.lock(); defer { lock.unlock() }
         let now = clock()
         var record = records[serial] ?? Record()
         if !record.h2c && !authenticatedH2CHint, let last = record.last {
             let age = max(0, now - last)
-            if age < 300 {
+            if age < (newSession ? 60 : 300) {
                 StudioDiag.log("fullRequest", "DEFERRED at \(String(format: "%.1f", now)) age=\(Int(age))s wait=\(Int(300 - age))s")
                 return .deferred(age: age, delay: 300 - age)
             }
@@ -700,7 +704,7 @@ final class StudioLANConnection: StudioLANTransport, @unchecked Sendable {
                                                     skipBundledVersion: Bool = false) -> StudioStatusRequestLimiter.Decision? {
         guard session?.phase == .subscribed, let serial = session?.serial else { return nil }
         let hint = statusBootstrap?.acceptedH2C == true
-        let decision = Self.fullRequestLimiter.request(serial: serial, authenticatedH2CHint: hint)
+        let decision = Self.fullRequestLimiter.request(serial: serial, authenticatedH2CHint: hint, newSession: allowVersionProbe)
         deferredFullRequest?.cancel(); deferredFullRequest = nil; deferredFullRequestID = nil
         deferredRequestedAt = nil
         switch decision {

@@ -65,8 +65,12 @@ struct StudioSkipObjectsContext: Equatable, Sendable {
 
     /// updated(_:data:task:receipt:) for the envelope the reducer already parsed
     /// (StudioPrinterTelemetryReducer.parse), so the report is parsed once.
+    /// `p1Plate` (LOCAL): for a P1P/P1S on the local network, the plate PadSlice sent
+    /// (StudioSkipObjectsSources.plate). Those printers report s_obj (the skipped list) but
+    /// not plate_idx, fun or device.type; with s_obj present and the plate known, skipping
+    /// is offered as on printers that report them.
     static func updated(_ previous: Self?, root: [String: PrinterJSON], task: StudioPrinterTaskIdentity?,
-                        receipt: StudioDeviceStore.TransportReceipt) -> Self? {
+                        receipt: StudioDeviceStore.TransportReceipt, p1SeriesLAN: Bool = false, p1Plate: Int? = nil) -> Self? {
         guard let task else { return nil }
         let previous = previous?.task.fingerprint == task.fingerprint ? previous : nil
         guard let report = root["print"]?.object, report["command"]?.text == "push_status" else { return previous }
@@ -75,16 +79,18 @@ struct StudioSkipObjectsContext: Equatable, Sendable {
             return previous
         }
         let fun = report["fun"]?.text
+        // LOCAL: P1-series LAN fallback (see p1Plate), only when the printer reports no fun at all.
+        let p1Fallback = p1SeriesLAN && fun == nil && report["s_obj"]?.array != nil
         lastNote = "plate=\(report["plate_idx"] != nil) s_obj=\(report["s_obj"]?.array?.count.description ?? "nil") " +
             "skipBit=\(fun.flatMap { StudioFlagBits.hex($0, bit: 49) }.map(String.init) ?? "nil") " +
-            "type=\(report["device"]?.object?["type"] != nil) print_type=\(report["print_type"]?.text ?? "nil") same=\(task.receivedAt == receipt.receivedAt)"
+            "type=\(report["device"]?.object?["type"] != nil) print_type=\(report["print_type"]?.text ?? "nil") same=\(task.receivedAt == receipt.receivedAt)" +
+            (p1Fallback ? " p1Fallback plate=\(p1Plate.map(String.init) ?? "unknown")" : "")
         guard task.receivedAt == receipt.receivedAt, task.receivedUptime == receipt.receivedUptime,
-              let plate = integer(report["plate_idx"]), (1...36).contains(plate),
+              let plate = integer(report["plate_idx"]) ?? (p1Fallback ? p1Plate : nil), (1...36).contains(plate),
               let entries = report["s_obj"]?.array, entries.count <= 64,
-              let fun = report["fun"]?.text,
-              let supportsSkip = StudioFlagBits.hex(fun, bit: 49),
-              let supportsFiles = StudioFlagBits.hex(fun, bit: 31),
-              let deviceType = integer(report["device"]?.object?["type"]),
+              let supportsSkip = fun.flatMap({ StudioFlagBits.hex($0, bit: 49) }) ?? (p1Fallback ? true : nil),
+              let supportsFiles = fun.flatMap({ StudioFlagBits.hex($0, bit: 31) }) ?? (p1Fallback ? true : nil),
+              let deviceType = integer(report["device"]?.object?["type"]) ?? (p1Fallback ? 1 : nil),
               let printType = report["print_type"]?.nonemptyText else { return nil }
         var skipped = Set<Int>()
         for value in entries {
@@ -451,11 +457,25 @@ enum StudioSkipObjectsSources {
     /// Saves the object list of a sliced 3MF about to print on this printer
     /// under the name it has on the printer. A file without one is ignored.
     @discardableResult
-    static func record(archive: URL, printerSerial: String, printerFileName: String, taskName: String? = nil) -> Bool {
+    static func record(archive: URL, printerSerial: String, printerFileName: String, taskName: String? = nil,
+                       plate: Int? = nil) -> Bool {
         guard !printerSerial.isEmpty, !fileName(printerFileName).isEmpty,
               let zip = try? StudioStorageZip(url: archive),
               let xml = try? zip.data("Metadata/slice_info.config", limit: 4 << 20), !xml.isEmpty else { return false }
-        return record(sliceInfo: xml, serialSHA256: serialSHA256(printerSerial), printerFileName: printerFileName, taskName: taskName)
+        return record(sliceInfo: xml, serialSHA256: serialSHA256(printerSerial), printerFileName: printerFileName, taskName: taskName,
+                      plate: plate)
+    }
+
+    /// The plate PadSlice sent, saved beside the object list. P1-series printers
+    /// on the local network don't report plate_idx; this stands in for it.
+    static func plate(serialSHA256: String, reportedFile: String, taskName: String? = nil) -> Int? {
+        func read(_ name: String) -> Int? {
+            (try? String(contentsOf: directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: name) + ".plate"), encoding: .utf8))
+                .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }.flatMap { (1...36).contains($0) ? $0 : nil }
+        }
+        if let value = read(reportedFile) { return value }
+        guard let taskName, !taskName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return read(taskKey(taskName))
     }
 
     /// Printers running a 3MF report gcode_file as the plate inside it
@@ -463,7 +483,8 @@ enum StudioSkipObjectsSources {
     private static func taskKey(_ name: String) -> String { "task:" + name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     @discardableResult
-    static func record(sliceInfo: Data, serialSHA256: String, printerFileName: String, taskName: String? = nil) -> Bool {
+    static func record(sliceInfo: Data, serialSHA256: String, printerFileName: String, taskName: String? = nil,
+                       plate: Int? = nil) -> Bool {
         var files = [directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: printerFileName) + ".xml")]
         if let taskName, !taskName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             files.append(directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: taskKey(taskName)) + ".xml"))
@@ -471,8 +492,14 @@ enum StudioSkipObjectsSources {
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             for file in files { try sliceInfo.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+            for file in files {
+                let plateFile = file.deletingPathExtension().appendingPathExtension("plate")
+                if let plate, (1...36).contains(plate) {
+                    try Data(String(plate).utf8).write(to: plateFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                } else { try? FileManager.default.removeItem(at: plateFile) }
+            }
             prune()
-            StudioDiag.log("skipObjects.record", "saved list for \(fileName(printerFileName)) bytes=\(sliceInfo.count)")
+            StudioDiag.log("skipObjects.record", "saved list for \(fileName(printerFileName)) bytes=\(sliceInfo.count) plate=\(plate.map(String.init) ?? "nil")")
             return true
         } catch {
             StudioDiag.log("skipObjects.record", "FAILED for \(fileName(printerFileName)): \(error.localizedDescription)")
@@ -493,8 +520,8 @@ enum StudioSkipObjectsSources {
     private static func prune() {
         let manager = FileManager.default
         guard let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey]),
-              files.count > keep else { return }
+              files.count > keep * 2 else { return }
         let dated = files.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
-        for (url, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(keep) { try? manager.removeItem(at: url) }
+        for (url, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(keep * 2) { try? manager.removeItem(at: url) }
     }
 }

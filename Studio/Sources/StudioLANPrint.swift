@@ -739,7 +739,7 @@ extension StudioLANStartWatch.Report {
         update(id) { $0.remoteFile = uploadedFilename; $0.uploadedBytes = $0.totalBytes }
         // LOCAL: keep this file's object list so Skip objects can name its parts.
         StudioSkipObjectsSources.record(archive: file, printerSerial: access.serial, printerFileName: uploadedFilename,
-                                        taskName: request.taskName)
+                                        taskName: request.taskName, plate: request.plateIndex)
 
         // 2. The print command, recorded as in flight first, sent once, and
         // only while the same session still shows the printer idle and current.

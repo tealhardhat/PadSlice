@@ -1055,6 +1055,7 @@ import PrinterFileTransfer
         backgroundFullReceipt = nil
         foregroundAuthorityBlocked = true
         awaitingForegroundReportAfter = nil
+        StudioDiag.trace("phase." + (endpoint?.displayName ?? "?"), "background")
         if StudioPrintSendActivity.shared.isSending { transport?.requestFullStatus() }
     }
 
@@ -2287,9 +2288,20 @@ import PrinterFileTransfer
         // merged report there; every other printer keeps reading the message itself.
         let skipRoot: [String: PrinterJSON] = p1SeriesLAN && report.tree?["print"]?.object?["command"]?.text == "push_status"
             ? (result.mergedPrint.map { ["print": .object($0)] } ?? report.tree ?? [:]) : report.tree ?? [:]
+        var p1Plate: Int?
+        if p1SeriesLAN, let task = taskTracker.task {
+            let subtask = result.mergedPrint?["subtask_name"]?.nonemptyText
+            let key = task.printerSerialSHA256 + "|" + task.filename + "|" + (subtask ?? "")
+            if p1PlateCache?.key != key {
+                p1PlateCache = (key, StudioSkipObjectsSources.plate(serialSHA256: task.printerSerialSHA256,
+                                                                    reportedFile: task.filename, taskName: subtask))
+            }
+            p1Plate = p1PlateCache?.plate
+        }
         let skip = h2cReceiptAccepted
             ? StudioSkipObjectsContext.updated(skipObjectsObservation, root: skipRoot,
-                                               task: taskTracker.task, receipt: receipt) : nil
+                                               task: taskTracker.task, receipt: receipt,
+                                               p1SeriesLAN: p1SeriesLAN, p1Plate: p1Plate) : nil
         if p1SeriesLAN, let endpoint { StudioDiag.log("skipObjects.note." + endpoint.displayName, StudioSkipObjectsContext.lastNote) }
         // Published only when it differs: an unchanged report re-renders no observer.
         if skip != skipObjectsObservation { skipObjectsObservation = skip }
@@ -2302,13 +2314,17 @@ import PrinterFileTransfer
                receipt.receivedUptime > boundary {
                 backgroundFullReceipt = (generation, receipt.receivedUptime)
             }
+            // LOCAL: a P1-series LAN delta also counts. Its session survived the background
+            // (a new one has no baseline), so over TCP it follows every earlier delta in
+            // order; waiting for a full report took up to 5 minutes (rate limit).
             if h2cReceiptAccepted, foregroundAuthorityBlocked, !sceneIsBackgrounded,
-               result.h2cEvent?.report?.kind == .full,
+               result.h2cEvent?.report?.kind == .full || (p1SeriesLAN && result.deltaHasContent),
                let boundary = awaitingForegroundReportAfter,
                receipt.receivedUptime.isFinite, receipt.receivedUptime > boundary {
                 foregroundAuthorityBlocked = false
                 awaitingForegroundReportAfter = nil
                 savedCredentialRecovery = nil
+                StudioDiag.trace("phase." + (endpoint?.displayName ?? "?"), "foreground status accepted (\(result.h2cEvent?.report?.kind == .full ? "full" : "delta"))")
             }
             if let lastStatusUptime, uptime() - lastStatusUptime > 30 { connectedSince = nil }
             if connectedSince == nil { connectedSince = uptime() }
@@ -2338,6 +2354,8 @@ import PrinterFileTransfer
     /// LOCAL (PadSlice): a P1P/P1S on the local network. Between full reports (rate-limited to
     /// one per 5 minutes) these send only deltas, often without any reading the status filter
     /// counts, so the store marked them "Status is out of date" mid-print and blocked controls.
+    /// LOCAL: the saved plate for the current P1-series print (read once per print).
+    private var p1PlateCache: (key: String, plate: Int?)?
     private var p1SeriesLAN: Bool {
         !connectionUsesRemoteAccess && ["C11", "C12"].contains(observedPrinterSyncInventory?.modelCode ?? "")
     }
@@ -2431,6 +2449,7 @@ import PrinterFileTransfer
             transport?.probe()
         }
         if let lastStatusUptime, phase == .connected, uptime() - lastStatusUptime > 30 {
+            StudioDiag.trace("phase." + (endpoint?.displayName ?? "?"), "stale: no counted status for \(Int(uptime() - lastStatusUptime))s")
             phase = .stale; connectedSince = nil
         } else if phase == .awaitingStatus, let subscribedUptime, uptime() - subscribedUptime > 30 {
             reconnectAfterInterruption("Printer signed in but no current status arrived. Reconnecting…")
