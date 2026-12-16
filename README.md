@@ -1,5 +1,7 @@
 <a name="polyformslicer"></a>
 
+> **This is PadSlice, an unofficial, modified fork of Polyform Slicer.** It is not made, endorsed or supported by the Polyform Slicer developer. Report problems with this fork here, not upstream. The download links below are the official Polyform Slicer releases, not PadSlice builds. What this fork changes, and when, is listed in [PADSLICE_CHANGES.md](PADSLICE_CHANGES.md). Polyform Slicer's license, notices and credits apply unchanged.
+
 # Polyform Slicer
 
 Prepare, slice, and preview 3D prints on **iPad**. Use **iPhone** to follow a print, see the live camera, and adjust supported printer controls. Both interfaces ship in one Apple app. A compatible Bambu Lab printer is optional for slicing and required for live monitoring and control.

@@ -1,0 +1,49 @@
+# PadSlice changes
+
+PadSlice is a modified version of [Polyform Slicer](https://github.com/jassimalmaadadi-dotcom/PolyformSlicer), based on its Apple 1.1.4 (124.79) source. As the GNU AGPL v3 (section 5a) requires, this file lists what was changed and when. All changes are under the same AGPL v3 terms as the original. In the source, changed code is marked `LOCAL (PadSlice)`. The full history is in this repository's commits.
+
+Tested printers: Bambu Lab P1S and P2S on the local network. Behavior on other printers is not tested.
+
+## 15 December 2026
+
+- Renamed the iPad/iPhone app to PadSlice with its own icon and a green accent color. Licenses, notices and credits are unchanged; About says "Based on Polyform Slicer". The bundle identifier, targets and module names are unchanged.
+- P1S local printing: fixed file upload (passive-mode fallback and the data connection's TLS close).
+- P1S: Stop is available as soon as a local print starts.
+- P1P/P1S: live camera (the printer's LAN JPEG stream).
+- P1P/P1S: flow dynamics calibration hidden (not supported there).
+- Saved printers can be renamed. Printers found on the network show their model, including unnamed ones.
+- iPhone: add and switch printers from the Printer tab.
+- AMS filament matching for the P2S and P1S on the local network.
+- Diagnostic logging for printer identity and AMS matching.
+- Local build, dependency prefetch and signing scripts (`local/`); build accepts newer iOS 27.x SDKs.
+
+## 16 December 2026
+
+### Printing from printer storage (Files)
+- Print stored files on the P1S and P2S, not only the H2C, with a nozzle size check first.
+- P1S: reprinting works (its file server needs "/name" instead of "./name").
+- Review print keeps a current printer report, so it no longer blocks with "Waiting for a current printer report".
+- A started print is recognized when the printer reports `plate_N.gcode` and the task name, so it no longer blocks new prints for 25 minutes.
+- The Printer screen shows an "I checked the printer" bar that clears any print record still blocking new prints (records only; nothing is resent).
+
+### Skip objects
+- Skip objects during a print, by name, with the plate picture, for prints PadSlice started.
+- "Read parts from the printer" reads the object list from the printer's copy of the file for prints started elsewhere.
+- Objects can be chosen on Review print before printing. PadSlice skips them as soon as the print starts, and once more at layer 2 if the printer hasn't confirmed.
+
+### P1-series and other local printers
+- The P1S sends only changes between full reports, so its small updates now keep the status, the print identity, nozzle and AMS readings current ("Status out of date" no longer gets stuck).
+- AMS changes are merged into the last full report by AMS unit and tray, as Bambu Studio does, instead of discarding the AMS until the next full report. A unit plugged in or removed still waits for a full report. Sending a print still needs its own fresh full report.
+- After returning to the app, a reconnect asks for a full report after 60 s instead of 5 minutes.
+- A stable connection ID per install, so reconnects don't use up the printer's two connection slots.
+
+### Prepare
+- "Sync with printer" is always shown. It asks the printer for a current report and applies its printer, nozzles, AMS filaments and colors to the project.
+
+### Filament screen
+- Single-nozzle printers on the older report format (P1P/P1S, X1, A1) read `ams.tray_now`, so the loaded slot is shown and Unload works.
+- Single-nozzle printers say "the nozzle" and "the hotend" instead of "right".
+- The flow dynamics (K value) history request includes the nozzle diameter, which the printers require.
+
+### Diagnostics
+- Settings → Diagnostics: a show-details switch and an in-app log, covering storage transfers, skip objects, AMS updates, loaded filament and refused commands. Passwords are never logged.
