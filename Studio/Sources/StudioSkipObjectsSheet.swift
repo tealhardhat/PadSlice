@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Objects always belong to the authenticated current project. The Prepare
-/// document is intentionally not an input. Production stays unavailable until
-/// a qualified current-project file transport is installed on the DeviceStore.
+/// Objects come from the file this app sent for the current job
+/// (StudioSkipObjectsSources), or from the printer's own current project when
+/// a file transport is installed. The Prepare document is never an input.
 struct StudioSkipObjectsSheet: View {
     @ObservedObject var device: StudioDeviceStore
     @ObservedObject private var store: StudioSkipObjectsStore
@@ -28,7 +28,7 @@ struct StudioSkipObjectsSheet: View {
                     if store.loading { ProgressView("Reading the current print's objects…") }
                     if let catalog = store.catalog {
                         Text("Current print · Plate \(catalog.plate)").studioFont(.sectionHeader)
-                        Text("Select by name from the printer's current file. A visual object map is not available yet.")
+                        Text("Pick objects by name from the file PadSlice sent for this print.")
                             .studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
                         ForEach(catalog.objects) { object in
                             let skipped = current?.skipped.contains(object.id) == true
@@ -102,6 +102,14 @@ struct StudioSkipObjectsSheet: View {
         .onDisappear { pending = nil; store.close() }
     }
     private func load() async {
-        await store.load(current: { device.skipObjectsContext }, factory: device.currentProjectTransportFactory)
+        if let factory = device.currentProjectTransportFactory {
+            await store.load(current: { device.skipObjectsContext }, factory: factory)
+            return
+        }
+        let context = device.skipObjectsContext
+        StudioDiag.log("skipObjects.open", context.map { "plate=\($0.plate) skip=\($0.supportsSkip) files=\($0.supportsProjectFiles) fdm=\($0.ordinaryFDM) state=\($0.task.state) skipped=\($0.skipped.count)" } ?? "no context")
+        store.loadLocal(current: context) { current in
+            StudioSkipObjectsSources.sliceInfo(serialSHA256: current.task.printerSerialSHA256, reportedFile: current.task.filename)
+        }
     }
 }

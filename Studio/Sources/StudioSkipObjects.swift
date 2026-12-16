@@ -14,9 +14,9 @@ enum StudioSkipObjectsError: Error, Equatable, LocalizedError {
         switch self {
         case .currentJobUnavailable: return "Wait for a fresh report identifying the current print and plate."
         case .jobChanged: return "The printer job or connection changed. Read the current objects again."
-        case .unsupportedPrinter: return "This printer has not reported support for skipping objects and reading the current project."
+        case .unsupportedPrinter: return "This printer hasn't reported support for skipping objects. Update its firmware, or skip at the printer."
         case .unsupportedJob: return "Objects can only be skipped during an ordinary running or paused 3D print."
-        case .metadataUnavailable: return "The current print's object list is unavailable. Polyform Slicer will not use objects from the open project."
+        case .metadataUnavailable: return "PadSlice can only skip objects in prints it started (Print, or a file from Files). This print's object list isn't on this device."
         case .invalidMetadata: return "The current print's object information could not be verified."
         case .labelsDisabled: return "This print was sliced without object labels and cannot skip individual objects."
         case .tooManyObjects: return "Skipping is supported for at most 64 objects on one plate."
@@ -49,7 +49,7 @@ struct StudioSkipObjectsContext: Equatable, Sendable {
         return SHA256.hash(data: Data(values.map { "\($0.utf8.count):\($0)" }.joined().utf8)).map { String(format: "%02x", $0) }.joined()
     }
     var issue: StudioSkipObjectsError? {
-        guard supportsSkip && supportsProjectFiles else { return .unsupportedPrinter }
+        guard supportsSkip else { return .unsupportedPrinter }
         guard ordinaryFDM && ["RUNNING", "PAUSE"].contains(task.state) else { return .unsupportedJob }
         return nil
     }
@@ -70,6 +70,11 @@ struct StudioSkipObjectsContext: Equatable, Sendable {
         guard let report = root["print"]?.object, report["command"]?.text == "push_status" else { return previous }
         let relevant = ["job_id", "task_id", "gcode_file", "gcode_state", "plate_idx", "s_obj", "fun", "print_type", "job_attr", "subtask_name"]
         guard relevant.contains(where: { report[$0] != nil }) || report["device"]?.object?["type"] != nil else { return previous }
+        let fun = report["fun"]?.text
+        StudioDiag.log("skipObjects.report", "plate=\(report["plate_idx"] != nil) s_obj=\(report["s_obj"]?.array?.count.description ?? "nil") " +
+            "fun=\(fun.map { _ in "yes" } ?? "nil") skipBit=\(fun.flatMap { StudioFlagBits.hex($0, bit: 49) }.map(String.init) ?? "nil") " +
+            "device.type=\(report["device"]?.object?["type"] != nil) print_type=\(report["print_type"]?.text ?? "nil") " +
+            "sameReport=\(task.receivedAt == receipt.receivedAt) state=\(task.state)")
         guard task.receivedAt == receipt.receivedAt, task.receivedUptime == receipt.receivedUptime,
               let plate = integer(report["plate_idx"]), (1...36).contains(plate),
               let entries = report["s_obj"]?.array, entries.count <= 64,
@@ -316,6 +321,7 @@ enum StudioSkipObjectsCommand {
         guard !historyFailed else { message = StudioSkipObjectsError.historyUnavailable.localizedDescription; return }
         guard let before = current() else { message = StudioSkipObjectsError.currentJobUnavailable.localizedDescription; return }
         guard before.issue == nil else { message = before.issue?.localizedDescription; return }
+        guard before.supportsProjectFiles else { message = StudioSkipObjectsError.unsupportedPrinter.localizedDescription; return }
         guard let factory else { message = StudioSkipObjectsError.unavailableTransport.localizedDescription; return }
         loading = true; let ticket = generation
         defer { if ticket == generation { loading = false; transport?.cancel(); transport = nil } }
@@ -340,6 +346,23 @@ enum StudioSkipObjectsCommand {
             guard after.skipped.isSubset(of: Set(parsed.objects.map(\.id))) else { throw StudioSkipObjectsError.invalidMetadata }
             context = after; catalog = parsed; reconcile(after)
         } catch { if ticket == generation { message = error.localizedDescription } }
+    }
+    /// LOCAL (PadSlice): the object list from the slice_info.config of the
+    /// file this app sent for the current job (StudioSkipObjectsSources).
+    /// The printer's own report still has to name the job, plate and skip
+    /// support, and its already-skipped IDs must all belong to this list.
+    func loadLocal(current: StudioSkipObjectsContext?, sliceInfo: (StudioSkipObjectsContext) -> Data?) {
+        guard !loading && !sending else { return }
+        close(); message = nil
+        guard !historyFailed else { message = StudioSkipObjectsError.historyUnavailable.localizedDescription; return }
+        guard let current else { message = StudioSkipObjectsError.currentJobUnavailable.localizedDescription; return }
+        if let issue = current.issue { message = issue.localizedDescription; return }
+        guard let data = sliceInfo(current) else { message = StudioSkipObjectsError.metadataUnavailable.localizedDescription; return }
+        do {
+            let parsed = try StudioSkipObjectsCatalog.read(data, plate: current.plate)
+            guard current.skipped.isSubset(of: Set(parsed.objects.map(\.id))) else { throw StudioSkipObjectsError.invalidMetadata }
+            context = current; catalog = parsed; reconcile(current)
+        } catch { message = error.localizedDescription }
     }
     func reconcile(_ current: StudioSkipObjectsContext) {
         if let pending = unresolved[current.jobKey], Set(pending.ids).isSubset(of: current.skipped) {
@@ -389,5 +412,71 @@ enum StudioSkipObjectsCommand {
             selection = []
             if let now = current(), now.jobKey == reviewed.jobKey { reconcile(now) }
         } catch { message = error.localizedDescription }
+    }
+}
+
+/// LOCAL (PadSlice): the object lists (Metadata/slice_info.config) of prints
+/// this app started, keyed by printer and the file name the printer reports
+/// in gcode_file. Bambu's own app reads them from the printer through a
+/// private file tunnel this app doesn't have. Only the newest few are kept.
+enum StudioSkipObjectsSources {
+    static let keep = 40
+    nonisolated(unsafe) static var directoryOverride: URL?
+    static var directory: URL {
+        directoryOverride ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("StudioSkipObjects/sources", isDirectory: true)
+    }
+
+    /// The bare file name: gcode_file can carry a folder or a URL prefix.
+    static func fileName(_ reported: String) -> String {
+        let trimmed = reported.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.split(separator: "/", omittingEmptySubsequences: true).last ?? Substring(trimmed))
+    }
+    private static func key(serialSHA256: String, fileName name: String) -> String {
+        let value = serialSHA256.lowercased() + "|" + fileName(name)
+        return SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    static func serialSHA256(_ serial: String) -> String {
+        SHA256.hash(data: Data(serial.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Saves the object list of a sliced 3MF about to print on this printer
+    /// under the name it has on the printer. A file without one is ignored.
+    @discardableResult
+    static func record(archive: URL, printerSerial: String, printerFileName: String) -> Bool {
+        guard !printerSerial.isEmpty, !fileName(printerFileName).isEmpty,
+              let zip = try? StudioStorageZip(url: archive),
+              let xml = try? zip.data("Metadata/slice_info.config", limit: 4 << 20), !xml.isEmpty else { return false }
+        return record(sliceInfo: xml, serialSHA256: serialSHA256(printerSerial), printerFileName: printerFileName)
+    }
+
+    @discardableResult
+    static func record(sliceInfo: Data, serialSHA256: String, printerFileName: String) -> Bool {
+        let file = directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: printerFileName) + ".xml")
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try sliceInfo.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            prune()
+            StudioDiag.log("skipObjects.record", "saved list for \(fileName(printerFileName)) bytes=\(sliceInfo.count)")
+            return true
+        } catch {
+            StudioDiag.log("skipObjects.record", "FAILED for \(fileName(printerFileName)): \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    static func sliceInfo(serialSHA256: String, reportedFile: String) -> Data? {
+        let file = directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: reportedFile) + ".xml")
+        let data = try? Data(contentsOf: file)
+        StudioDiag.log("skipObjects.lookup", "\(fileName(reportedFile)) found=\(data != nil)")
+        return data
+    }
+
+    private static func prune() {
+        let manager = FileManager.default
+        guard let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey]),
+              files.count > keep else { return }
+        let dated = files.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
+        for (url, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(keep) { try? manager.removeItem(at: url) }
     }
 }

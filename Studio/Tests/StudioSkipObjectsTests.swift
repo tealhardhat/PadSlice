@@ -47,6 +47,46 @@ import XCTest
                                   "file_md5": badMD5 ? String(repeating: "0", count: 32) : Insecure.MD5.hash(data: bytes).map { String(format: "%02x", $0) }.joined()],
                           payload: Data(bytes.suffix(bytes.count - middle)))]
     }
+    /// LOCAL (PadSlice): the object list comes from the file this app sent,
+    /// found by printer and reported file name; the printer's report still
+    /// gates the job, plate and skip support.
+    func testLocalSourceNamesObjectsOfPrintsThisAppStarted() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        StudioSkipObjectsSources.directoryOverride = directory
+        defer { StudioSkipObjectsSources.directoryOverride = nil; try? FileManager.default.removeItem(at: directory) }
+        let serial = String(repeating: "a", count: 64)
+        XCTAssertTrue(StudioSkipObjectsSources.record(sliceInfo: xml(), serialSHA256: serial, printerFileName: "Parts.gcode.3mf"))
+        // gcode_file may carry a folder or URL prefix; another printer or name finds nothing.
+        XCTAssertEqual(StudioSkipObjectsSources.sliceInfo(serialSHA256: serial, reportedFile: "/sdcard/Parts.gcode.3mf"), xml())
+        XCTAssertNil(StudioSkipObjectsSources.sliceInfo(serialSHA256: String(repeating: "b", count: 64), reportedFile: "Parts.gcode.3mf"))
+        XCTAssertNil(StudioSkipObjectsSources.sliceInfo(serialSHA256: serial, reportedFile: "Other.gcode.3mf"))
+
+        let store = StudioSkipObjectsStore()
+        // A printer that can't serve its own project file can still skip.
+        var current = context(); current = .init(task: current.task, plate: 2, skipped: [], supportsSkip: true,
+                                                  supportsProjectFiles: false, ordinaryFDM: true)
+        store.loadLocal(current: current) { _ in self.xml() }
+        XCTAssertEqual(store.catalog?.objects.map(\.name), ["Clip A", "Clip B", "Support sample"])
+        XCTAssertNil(store.message)
+
+        store.loadLocal(current: current) { _ in nil }
+        XCTAssertNil(store.catalog)
+        XCTAssertEqual(store.message, StudioSkipObjectsError.metadataUnavailable.localizedDescription)
+
+        let noSkip = StudioSkipObjectsContext(task: current.task, plate: 2, skipped: [], supportsSkip: false,
+                                              supportsProjectFiles: true, ordinaryFDM: true)
+        store.loadLocal(current: noSkip) { _ in self.xml() }
+        XCTAssertNil(store.catalog)
+        XCTAssertEqual(store.message, StudioSkipObjectsError.unsupportedPrinter.localizedDescription)
+
+        // Already-skipped IDs from the printer must belong to the saved list.
+        let foreign = StudioSkipObjectsContext(task: current.task, plate: 2, skipped: [5], supportsSkip: true,
+                                               supportsProjectFiles: false, ordinaryFDM: true)
+        store.loadLocal(current: foreign) { _ in self.xml() }
+        XCTAssertNil(store.catalog)
+        XCTAssertEqual(store.message, StudioSkipObjectsError.invalidMetadata.localizedDescription)
+    }
+
     func testSkipCommandUsesAppRouteAndOptionalQoSOneButNotPrintOnlyHelperRoute() throws {
         var fields = try StudioSkipObjectsCommand.fields([99, 37]); fields["sequence_id"] = "30001"
         let data = try JSONSerialization.data(withJSONObject: ["print": fields])

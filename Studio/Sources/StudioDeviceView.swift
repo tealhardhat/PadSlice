@@ -57,6 +57,7 @@ struct StudioDeviceView: View {
     @State private var opensPrintSettingsAfterDetails = false
     @State var connectingSavedPrinter = false
     @State private var confirmingStop = false
+    @State private var showsSkipObjects = false
     @State private var pendingLocalStop: StudioDeviceStore.StopTarget?
     /// Motion or Fans; temperatures are always shown above the picker.
     @State private var controlsTab: StudioDeviceControlsTab = .motion
@@ -379,6 +380,7 @@ struct StudioDeviceView: View {
         // The Printer menu's page items (⌥⌘1…), while this page shows.
         .focusedSceneValue(\.studioDevicePages, devicePageActions(availableTabs(shownNoticeCodes)))
         .sheet(isPresented: $showsPrintOptions) { StudioPrintOptionsSheet(device: device) }
+        .sheet(isPresented: $showsSkipObjects) { StudioSkipObjectsSheet(device: device) }
         .modifier(StudioCameraAccessCheckPrompt(device: device, requested: $cameraCheckRequested,
             onAccepted: rememberAcceptedCamera,
             prepareCheck: {
@@ -1565,6 +1567,15 @@ struct StudioDeviceView: View {
                     }
                     if let phoneSpeed { phoneSpeed }
                     if !boardShowing && !phone { Spacer(minLength: 0) }
+                }
+                if report.jobState != 11 && !device.waitingForStop {
+                    // LOCAL: skip failed objects (the file's parts, by name).
+                    Button { showsSkipObjects = true } label: {
+                        Label("Skip objects…", systemImage: "square.slash")
+                            .studioFont(.footnote, weight: .semibold)
+                            .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("device.job.skipObjects")
                 }
                 if needsIdentity && !device.waitingForStop {
                     Button { device.recheckStopIdentity() } label: {

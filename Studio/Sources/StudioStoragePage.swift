@@ -1657,6 +1657,10 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         if optedInAtTap && usage.enabled {
             pendingPrintUsage = (id, admittedAt, device.storedPrintRoute)
         }
+        // LOCAL: keep this file's object list so Skip objects can name its parts.
+        if let copy = downloads[item.path]?.url, let serial = device.endpoint?.serial {
+            StudioSkipObjectsSources.record(archive: copy, printerSerial: serial, printerFileName: item.path.relativePath)
+        }
         // The durable sending record now exists. This is the sole submission;
         // a later launch restores uncertainty and cannot replay this command.
         do {
