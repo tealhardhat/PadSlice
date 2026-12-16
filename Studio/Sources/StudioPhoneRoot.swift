@@ -374,6 +374,7 @@ private struct StudioPhoneSettingsPage: View {
                 }
                 .accessibilityIdentifier("app.settings.notifications")
             } header: { StudioFormHeader("Notifications") }
+            StudioDiagnosticsSection()
             Section {
                 // The spool inventory: kept on this phone, never sent to a printer.
                 NavigationLink {

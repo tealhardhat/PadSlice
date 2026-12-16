@@ -216,6 +216,7 @@ struct StudioAppSettings: View {
                     .accessibilityIdentifier("app.settings.connection")
                     StudioCompanionDownloadLink()
                 } header: { StudioFormHeader("Printers") }
+                StudioDiagnosticsSection()
                 Section {
                     Toggle("New Device screen", isOn: $newDeviceScreen)
                         .accessibilityIdentifier("app.settings.deviceLayout")

@@ -9,6 +9,7 @@ struct StudioSkipObjectsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pending: StudioSkipObjectsReview?
     @State private var confirmationShown = false
+    @AppStorage(StudioDiagnosticsPreference.key) private var showDiagnostics = false
 
     init(device: StudioDeviceStore) {
         self.device = device; self.store = device.skipObjects
@@ -61,8 +62,8 @@ struct StudioSkipObjectsSheet: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("skipObjects.status")
                     }
-                    if store.catalog == nil {
-                        // LOCAL: technical details while the list can't load.
+                    if showDiagnostics {
+                        // LOCAL: technical details (Settings → Diagnostics).
                         Text(device.skipObjectsWhy).font(.caption2.monospaced()).foregroundStyle(StudioColor.textMuted)
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
