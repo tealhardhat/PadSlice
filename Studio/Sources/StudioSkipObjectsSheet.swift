@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 
 /// Objects come from the file this app sent for the current job
@@ -10,6 +11,10 @@ struct StudioSkipObjectsSheet: View {
     @State private var pending: StudioSkipObjectsReview?
     @State private var confirmationShown = false
     @AppStorage(StudioDiagnosticsPreference.key) private var showDiagnostics = false
+    /// LOCAL: reading the object list from the printer's copy of the file.
+    @State private var fetching = false
+    @State private var fetchError: String?
+    @State private var plateImage: UIImage?
 
     init(device: StudioDeviceStore) {
         self.device = device; self.store = device.skipObjects
@@ -29,7 +34,13 @@ struct StudioSkipObjectsSheet: View {
                     if store.loading { ProgressView("Reading the current print's objects…") }
                     if let catalog = store.catalog {
                         Text("Current print · Plate \(catalog.plate)").studioFont(.sectionHeader)
-                        Text("Pick objects by name from the file PadSlice sent for this print.")
+                        if let plateImage {
+                            Image(uiImage: plateImage).resizable().scaledToFit()
+                                .frame(maxWidth: .infinity, maxHeight: 280)
+                                .background(StudioColor.raised, in: RoundedRectangle(cornerRadius: StudioRadius.tile, style: .continuous))
+                                .accessibilityLabel("Plate \(catalog.plate)")
+                        }
+                        Text("Pick objects by name from this print's file.")
                             .studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
                         ForEach(catalog.objects) { object in
                             let skipped = current?.skipped.contains(object.id) == true
@@ -61,6 +72,24 @@ struct StudioSkipObjectsSheet: View {
                         Text(message).studioFont(.body).foregroundStyle(StudioColor.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("skipObjects.status")
+                    }
+                    if store.catalog == nil, !store.loading, device.currentTaskIdentity != nil, device.localPrintAccess() != nil {
+                        Button {
+                            Task { await fetchFromPrinter() }
+                        } label: {
+                            if fetching { ProgressView("Reading the printer's copy…") }
+                            else { Label("Read parts from the printer", systemImage: "arrow.down.doc") }
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(fetching)
+                        .accessibilityIdentifier("skipObjects.readFromPrinter")
+                        Text("For prints sent from Bambu Studio, Bambu Handy or the printer's screen: PadSlice downloads the file from the printer's storage to list its parts.")
+                            .studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let fetchError {
+                            Text(fetchError).studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     if showDiagnostics {
                         // LOCAL: technical details (Settings → Diagnostics).
@@ -118,6 +147,29 @@ struct StudioSkipObjectsSheet: View {
         store.loadLocal(current: context) { current in
             StudioSkipObjectsSources.sliceInfo(serialSHA256: current.task.printerSerialSHA256, reportedFile: current.task.filename,
                                                taskName: current.subtaskName)
+        }
+        plateImage = context.flatMap {
+            StudioSkipObjectsSources.image(serialSHA256: $0.task.printerSerialSHA256, reportedFile: $0.task.filename, taskName: $0.subtaskName)
+        }.flatMap(UIImage.init(data:))
+    }
+
+    /// LOCAL (PadSlice): downloads the printer's copy of the current print, saves its
+    /// object list, plate and picture, then loads them as for a print PadSlice sent.
+    private func fetchFromPrinter() async {
+        guard let task = device.currentTaskIdentity else { return }
+        fetching = true; fetchError = nil
+        defer { fetching = false }
+        let taskName = device.skipObjectsContext?.subtaskName ?? device.snapshot?.jobName
+        do {
+            _ = try await StudioSkipObjectsPrinterCopy.fetch(device: device, reportedFile: task.filename, taskName: taskName,
+                                                             serialSHA256: task.printerSerialSHA256)
+            device.forgetSavedPlateLookup()
+            // A P1-series context appears with the next report once the plate is saved.
+            for _ in 0..<16 where device.skipObjectsContext == nil { try? await Task.sleep(for: .milliseconds(500)) }
+            await load()
+        } catch {
+            fetchError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            StudioDiag.trace("skipObjects.printerCopy", "FAILED: \(fetchError ?? "")")
         }
     }
 }

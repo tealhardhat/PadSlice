@@ -3095,7 +3095,7 @@ private struct StudioStoragePrintReview: View {
         if let catalog = store.skipCatalog(item, plate: plate.index), catalog.objects.count > 1 {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Skip objects").font(.subheadline.weight(.semibold))
-                Text("Turn on objects to leave out. PadSlice skips them as soon as the printer starts printing. At least one object must print.")
+                Text("Turn on objects to leave out. PadSlice skips them once the printer reaches layer 2 (their first layer still prints). Keep PadSlice open until then. At least one object must print.")
                     .font(labelFont).foregroundStyle(StudioColor.textSecondary).fixedSize(horizontal: false, vertical: true)
                 ForEach(catalog.objects) { object in
                     let on = preSkip.contains(object.id)

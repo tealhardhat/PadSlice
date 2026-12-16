@@ -16,7 +16,7 @@ enum StudioSkipObjectsError: Error, Equatable, LocalizedError {
         case .jobChanged: return "The printer job or connection changed. Read the current objects again."
         case .unsupportedPrinter: return "This printer hasn't reported support for skipping objects. Update its firmware, or skip at the printer."
         case .unsupportedJob: return "Objects can only be skipped during an ordinary running or paused 3D print."
-        case .metadataUnavailable: return "PadSlice can only skip objects in prints it started (Print, or a file from Files). This print's object list isn't on this device."
+        case .metadataUnavailable: return "This print's object list isn't on this device yet. Read it from the printer's copy of the file."
         case .invalidMetadata: return "The current print's object information could not be verified."
         case .labelsDisabled: return "This print was sliced without object labels and cannot skip individual objects."
         case .tooManyObjects: return "Skipping is supported for at most 64 objects on one plate."
@@ -65,12 +65,14 @@ struct StudioSkipObjectsContext: Equatable, Sendable {
 
     /// updated(_:data:task:receipt:) for the envelope the reducer already parsed
     /// (StudioPrinterTelemetryReducer.parse), so the report is parsed once.
-    /// `p1Plate` (LOCAL): for a P1P/P1S on the local network, the plate PadSlice sent
-    /// (StudioSkipObjectsSources.plate). Those printers report s_obj (the skipped list) but
-    /// not plate_idx, fun or device.type; with s_obj present and the plate known, skipping
-    /// is offered as on printers that report them.
+    /// LOCAL (PadSlice), printers on the local network (`localNetwork`): deltas omit
+    /// unchanged fields, and some printers (P1P/P1S) never report plate_idx, fun or
+    /// device.type at all. There `savedPlate` (the plate PadSlice sent or read from the
+    /// printer's copy, StudioSkipObjectsSources.plate) stands in for plate_idx, and a
+    /// reported s_obj list (the printer tracks skipped objects) for the missing fun
+    /// flags. As OpenBu does for every printer.
     static func updated(_ previous: Self?, root: [String: PrinterJSON], task: StudioPrinterTaskIdentity?,
-                        receipt: StudioDeviceStore.TransportReceipt, p1SeriesLAN: Bool = false, p1Plate: Int? = nil) -> Self? {
+                        receipt: StudioDeviceStore.TransportReceipt, localNetwork: Bool = false, savedPlate: Int? = nil) -> Self? {
         guard let task else { return nil }
         let previous = previous?.task.fingerprint == task.fingerprint ? previous : nil
         guard let report = root["print"]?.object, report["command"]?.text == "push_status" else { return previous }
@@ -79,18 +81,18 @@ struct StudioSkipObjectsContext: Equatable, Sendable {
             return previous
         }
         let fun = report["fun"]?.text
-        // LOCAL: P1-series LAN fallback (see p1Plate), only when the printer reports no fun at all.
-        let p1Fallback = p1SeriesLAN && fun == nil && report["s_obj"]?.array != nil
+        let tracksSkips = localNetwork && report["s_obj"]?.array != nil
+        let noFlags = tracksSkips && fun == nil
         lastNote = "plate=\(report["plate_idx"] != nil) s_obj=\(report["s_obj"]?.array?.count.description ?? "nil") " +
             "skipBit=\(fun.flatMap { StudioFlagBits.hex($0, bit: 49) }.map(String.init) ?? "nil") " +
             "type=\(report["device"]?.object?["type"] != nil) print_type=\(report["print_type"]?.text ?? "nil") same=\(task.receivedAt == receipt.receivedAt)" +
-            (p1Fallback ? " p1Fallback plate=\(p1Plate.map(String.init) ?? "unknown")" : "")
+            (localNetwork ? " savedPlate=\(savedPlate.map(String.init) ?? "none") noFlags=\(noFlags)" : "")
         guard task.receivedAt == receipt.receivedAt, task.receivedUptime == receipt.receivedUptime,
-              let plate = integer(report["plate_idx"]) ?? (p1Fallback ? p1Plate : nil), (1...36).contains(plate),
+              let plate = integer(report["plate_idx"]) ?? (tracksSkips ? savedPlate : nil), (1...36).contains(plate),
               let entries = report["s_obj"]?.array, entries.count <= 64,
-              let supportsSkip = fun.flatMap({ StudioFlagBits.hex($0, bit: 49) }) ?? (p1Fallback ? true : nil),
-              let supportsFiles = fun.flatMap({ StudioFlagBits.hex($0, bit: 31) }) ?? (p1Fallback ? true : nil),
-              let deviceType = integer(report["device"]?.object?["type"]) ?? (p1Fallback ? 1 : nil),
+              let supportsSkip = fun.flatMap({ StudioFlagBits.hex($0, bit: 49) }) ?? (noFlags ? true : nil),
+              let supportsFiles = fun.flatMap({ StudioFlagBits.hex($0, bit: 31) }) ?? (noFlags ? true : nil),
+              let deviceType = integer(report["device"]?.object?["type"]) ?? (tracksSkips ? 1 : nil),
               let printType = report["print_type"]?.nonemptyText else { return nil }
         var skipped = Set<Int>()
         for value in entries {
@@ -463,7 +465,25 @@ enum StudioSkipObjectsSources {
               let zip = try? StudioStorageZip(url: archive),
               let xml = try? zip.data("Metadata/slice_info.config", limit: 4 << 20), !xml.isEmpty else { return false }
         return record(sliceInfo: xml, serialSHA256: serialSHA256(printerSerial), printerFileName: printerFileName, taskName: taskName,
-                      plate: plate)
+                      plate: plate, image: plate.flatMap { plateImage(zip, plate: $0) })
+    }
+
+    /// The plate's top-down picture (Bambu writes top_N.png; plate_N.png is the angled render).
+    static func plateImage(_ zip: StudioStorageZip, plate: Int) -> Data? {
+        for name in ["Metadata/top_\(plate).png", "Metadata/plate_\(plate).png"] {
+            if let data = try? zip.data(name, limit: 8 << 20), !data.isEmpty { return data }
+        }
+        return nil
+    }
+
+    /// The saved plate picture for the current print, if any.
+    static func image(serialSHA256: String, reportedFile: String, taskName: String? = nil) -> Data? {
+        func read(_ name: String) -> Data? {
+            try? Data(contentsOf: directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: name) + ".png"))
+        }
+        if let value = read(reportedFile) { return value }
+        guard let taskName, !taskName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return read(taskKey(taskName))
     }
 
     /// The plate PadSlice sent, saved beside the object list. P1-series printers
@@ -484,7 +504,7 @@ enum StudioSkipObjectsSources {
 
     @discardableResult
     static func record(sliceInfo: Data, serialSHA256: String, printerFileName: String, taskName: String? = nil,
-                       plate: Int? = nil) -> Bool {
+                       plate: Int? = nil, image: Data? = nil) -> Bool {
         var files = [directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: printerFileName) + ".xml")]
         if let taskName, !taskName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             files.append(directory.appendingPathComponent(key(serialSHA256: serialSHA256, fileName: taskKey(taskName)) + ".xml"))
@@ -497,6 +517,9 @@ enum StudioSkipObjectsSources {
                 if let plate, (1...36).contains(plate) {
                     try Data(String(plate).utf8).write(to: plateFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 } else { try? FileManager.default.removeItem(at: plateFile) }
+                let imageFile = file.deletingPathExtension().appendingPathExtension("png")
+                if let image { try image.write(to: imageFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+                else { try? FileManager.default.removeItem(at: imageFile) }
             }
             prune()
             StudioDiag.log("skipObjects.record", "saved list for \(fileName(printerFileName)) bytes=\(sliceInfo.count) plate=\(plate.map(String.init) ?? "nil")")
@@ -520,8 +543,8 @@ enum StudioSkipObjectsSources {
     private static func prune() {
         let manager = FileManager.default
         guard let files = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey]),
-              files.count > keep * 2 else { return }
+              files.count > keep * 3 else { return }
         let dated = files.map { ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast) }
-        for (url, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(keep * 2) { try? manager.removeItem(at: url) }
+        for (url, _) in dated.sorted(by: { $0.1 > $1.1 }).dropFirst(keep * 3) { try? manager.removeItem(at: url) }
     }
 }

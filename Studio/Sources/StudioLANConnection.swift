@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import CryptoKit
 
 
 /// In-memory policy shared by connection instances. Unknown models are conservative.
@@ -415,13 +416,33 @@ final class StudioLANConnection: StudioLANTransport, @unchecked Sendable {
         remoteBridge?.cancel()
     }
 
+    /// LOCAL (PadSlice): one MQTT client ID per install, printer and route, kept across
+    /// reconnects. Bambu printers accept only two clients; with a new random ID each
+    /// reconnect, a lingering old session still counted as one and could get the new
+    /// one (or another app) dropped. With the same ID the printer replaces the old
+    /// session (MQTT 3.1.4-2). Each device has its own install ID, so an iPhone and an
+    /// iPad never replace each other. (Approach as in OpenBu, written independently.)
+    static func stableClientID(serial: String, remote: Bool) -> String {
+        let key = "padslice.mqttInstallID"
+        let install: String
+        if let saved = UserDefaults.standard.string(forKey: key), saved.count == 32 { install = saved }
+        else {
+            install = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+            UserDefaults.standard.set(install, forKey: key)
+        }
+        let digest = SHA256.hash(data: Data((install + "|" + serial + "|" + (remote ? "remote" : "local")).utf8))
+        // "Studio-" + 16 = 23 bytes, the MQTT 3.1.1 guaranteed maximum.
+        return "Studio-" + digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
     func connect(host: String, serial: String, accessCode: String, event: @escaping @Sendable (StudioLANEvent) -> Void) {
         // Convert the secret immediately; no String property/long-lived callback retains it.
         let packet: Data
         do {
             try Self.validate(host: host, serial: serial, accessCode: accessCode)
             // MQTT 3.1.1 requires brokers to support IDs up to 23 bytes.
-            let clientID = "Studio-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16)
+            let clientID = Self.stableClientID(serial: serial, remote: usesRemoteAccess)
+            StudioDiag.trace("mqtt.connect", "serial …\(serial.suffix(4)) route=\(usesRemoteAccess ? "remote" : "local") id=\(clientID)")
             packet = try StudioMQTTCodec.connect(clientID: clientID, accessCode: accessCode, keepAlive: keepAlive)
         } catch {
             queue.async { [weak self] in

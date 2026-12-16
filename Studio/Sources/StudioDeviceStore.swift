@@ -172,7 +172,7 @@ import PrinterFileTransfer
 
     func schedulePreSkip(_ value: PreSkip) {
         pendingPreSkip = value
-        preSkipStatus = "Will skip " + value.objects.map(\.name).joined(separator: ", ") + " when printing starts."
+        preSkipStatus = "Will skip " + value.objects.map(\.name).joined(separator: ", ") + " once layer 2 starts. Keep PadSlice open until then."
         StudioDiag.trace("skipObjects.pre", "scheduled task=\(value.taskName) plate=\(value.plate) ids=\(value.objects.map(\.id))")
         firePreSkipIfReady()
     }
@@ -183,13 +183,16 @@ import PrinterFileTransfer
         if Date().timeIntervalSince(pending.createdAt) > 6 * 3600 {
             pendingPreSkip = nil; preSkipStatus = nil; return
         }
-        guard let context = skipObjectsContext, context.task.state == "RUNNING",
+        // Layer 2 or later, as OpenBu does: a skip sent during heating, leveling or the
+        // first layer may be ignored by the printer.
+        let layer = snapshot?.currentLayer ?? 0
+        guard let context = skipObjectsContext, context.task.state == "RUNNING", layer >= 2,
               context.subtaskName == pending.taskName, context.plate == pending.plate else {
-            StudioDiag.log("skipObjects.pre.wait", "phase=\(phase) sub=\(skipObjectsContext?.subtaskName ?? "nil") plate=\(skipObjectsContext.map { String($0.plate) } ?? "nil") why=\(skipObjectsWhy)")
+            StudioDiag.log("skipObjects.pre.wait", "phase=\(phase) layer=\(layer) sub=\(skipObjectsContext?.subtaskName ?? "nil") plate=\(skipObjectsContext.map { String($0.plate) } ?? "nil") why=\(skipObjectsWhy)")
             return
         }
         pendingPreSkip = nil
-        StudioDiag.trace("skipObjects.pre", "printing started; sending ids=\(pending.objects.map(\.id))")
+        StudioDiag.trace("skipObjects.pre", "layer \(layer); sending ids=\(pending.objects.map(\.id))")
         Task { @MainActor [weak self] in
             guard let self else { return }
             skipObjects.loadLocal(current: context) { current in
@@ -1456,7 +1459,7 @@ import PrinterFileTransfer
             }
             let hadTask = stopTracker.task != nil
             // LOCAL: P1P/P1S report no job or task numbers in LAN mode (see lanPrintStart).
-            let unnumbered = !connectionUsesRemoteAccess && ["C11", "C12"].contains(observedPrinterSyncInventory?.modelCode ?? "")
+            let unnumbered = p1SeriesLAN
             stopTracker.consume(checked, session: generation, serialSHA256: serialSHA256(endpoint.serial),
                                 receivedAt: receipt.receivedAt, receivedUptime: receipt.receivedUptime,
                                 unnumberedLANPrinter: unnumbered)
@@ -2264,7 +2267,7 @@ import PrinterFileTransfer
             // (Skip objects, print pictures, plate).
             let rawPrint = report.tree?["print"]?.object ?? [:]
             let job = result.jobReport.map { $0.forStop(rawPrint) ?? $0 }
-            let unnumbered = !connectionUsesRemoteAccess && ["C11", "C12"].contains(observedPrinterSyncInventory?.modelCode ?? "")
+            let unnumbered = p1SeriesLAN
             taskTracker.consume(job, session: generation,
                 serialSHA256: serialSHA256(endpoint.serial), receivedAt: receipt.receivedAt,
                 receivedUptime: receipt.receivedUptime, unnumberedLANPrinter: unnumbered)
@@ -2272,7 +2275,7 @@ import PrinterFileTransfer
             // per 5 min), so the current print's identity expired 15 s after each one: Skip
             // objects and the pre-chosen skip never saw a current print. A delta with no job
             // fields, while the merged state still matches, renews it (as Stop's tracker does).
-            if unnumbered, job == nil, rawPrint["msg"]?.integer == 1, let old = taskTracker.task,
+            if localNetworkDeltas, job == nil, rawPrint["msg"]?.integer == 1, let old = taskTracker.task,
                let state = result.mergedPrint?["gcode_state"]?.text, state == old.state {
                 let renewed = taskTracker.renew(session: generation, serialSHA256: serialSHA256(endpoint.serial), state: state,
                                                 receivedAt: receipt.receivedAt, receivedUptime: receipt.receivedUptime, maxAge: 330)
@@ -2286,28 +2289,28 @@ import PrinterFileTransfer
         }
         // LOCAL: P1-series LAN deltas omit unchanged fields (plate, s_obj, fun), so read the
         // merged report there; every other printer keeps reading the message itself.
-        let skipRoot: [String: PrinterJSON] = p1SeriesLAN && report.tree?["print"]?.object?["command"]?.text == "push_status"
+        let skipRoot: [String: PrinterJSON] = localNetworkDeltas && report.tree?["print"]?.object?["command"]?.text == "push_status"
             ? (result.mergedPrint.map { ["print": .object($0)] } ?? report.tree ?? [:]) : report.tree ?? [:]
-        var p1Plate: Int?
-        if p1SeriesLAN, let task = taskTracker.task {
+        var savedPlate: Int?
+        if localNetworkDeltas, let task = taskTracker.task {
             let subtask = result.mergedPrint?["subtask_name"]?.nonemptyText
             let key = task.printerSerialSHA256 + "|" + task.filename + "|" + (subtask ?? "")
             if p1PlateCache?.key != key {
                 p1PlateCache = (key, StudioSkipObjectsSources.plate(serialSHA256: task.printerSerialSHA256,
                                                                     reportedFile: task.filename, taskName: subtask))
             }
-            p1Plate = p1PlateCache?.plate
+            savedPlate = p1PlateCache?.plate
         }
         let skip = h2cReceiptAccepted
             ? StudioSkipObjectsContext.updated(skipObjectsObservation, root: skipRoot,
                                                task: taskTracker.task, receipt: receipt,
-                                               p1SeriesLAN: p1SeriesLAN, p1Plate: p1Plate) : nil
-        if p1SeriesLAN, let endpoint { StudioDiag.log("skipObjects.note." + endpoint.displayName, StudioSkipObjectsContext.lastNote) }
+                                               localNetwork: localNetworkDeltas, savedPlate: savedPlate) : nil
+        if localNetworkDeltas, let endpoint { StudioDiag.log("skipObjects.note." + endpoint.displayName, StudioSkipObjectsContext.lastNote) }
         // Published only when it differs: an unchanged report re-renders no observer.
         if skip != skipObjectsObservation { skipObjectsObservation = skip }
         recordTrace(report: result.jobReport, receipt: receipt)
-        // LOCAL: a P1-series LAN delta with content is a live status (see p1SeriesLAN).
-        if (result.acceptedStatusUpdate || (p1SeriesLAN && h2cReceiptAccepted && result.deltaHasContent)) && result.hasFullStatus {
+        // LOCAL: a local-network delta with content is a live status (see localNetworkDeltas).
+        if (result.acceptedStatusUpdate || (localNetworkDeltas && h2cReceiptAccepted && result.deltaHasContent)) && result.hasFullStatus {
             fleetConnectedReceipt = h2cReceiptAccepted ? receipt.receivedUptime : nil
             if h2cReceiptAccepted, sceneIsBackgrounded, result.h2cEvent?.report?.kind == .full,
                let boundary = backgroundBoundary, receipt.receivedUptime.isFinite,
@@ -2318,7 +2321,7 @@ import PrinterFileTransfer
             // (a new one has no baseline), so over TCP it follows every earlier delta in
             // order; waiting for a full report took up to 5 minutes (rate limit).
             if h2cReceiptAccepted, foregroundAuthorityBlocked, !sceneIsBackgrounded,
-               result.h2cEvent?.report?.kind == .full || (p1SeriesLAN && result.deltaHasContent),
+               result.h2cEvent?.report?.kind == .full || (localNetworkDeltas && result.deltaHasContent),
                let boundary = awaitingForegroundReportAfter,
                receipt.receivedUptime.isFinite, receipt.receivedUptime > boundary {
                 foregroundAuthorityBlocked = false
@@ -2356,8 +2359,20 @@ import PrinterFileTransfer
     /// counts, so the store marked them "Status is out of date" mid-print and blocked controls.
     /// LOCAL: the saved plate for the current P1-series print (read once per print).
     private var p1PlateCache: (key: String, plate: Int?)?
+    /// LOCAL: after a plate is saved for the current print (StudioSkipObjectsPrinterCopy).
+    func forgetSavedPlateLookup() { p1PlateCache = nil }
+    /// LOCAL (PadSlice): any printer on the local network. Bambu printers send deltas
+    /// (only changed fields) between full reports, and full reports are rate-limited to one
+    /// per 5 minutes; P1P/P1S (and likely A1/A1 mini) send nothing else. A delta with
+    /// content counts as a live status, renews the current print, and is merged for Skip
+    /// objects: as OpenBu does for every printer. Remote (Mac) routes are unchanged.
+    private var localNetworkDeltas: Bool { !connectionUsesRemoteAccess }
+    /// LOCAL: P1P/P1S on the local network: only for their print-start sequence (taskTracker).
     private var p1SeriesLAN: Bool {
-        !connectionUsesRemoteAccess && ["C11", "C12"].contains(observedPrinterSyncInventory?.modelCode ?? "")
+        guard !connectionUsesRemoteAccess else { return false }
+        if let code = observedPrinterSyncInventory?.modelCode { return ["C11", "C12"].contains(code) }
+        // Until a report names the model (right after connecting), the serial's prefix does.
+        return endpoint.map { StudioPrinterSerialSeries.modelCode($0.serial) }.map { ["C11", "C12"].contains($0 ?? "") } ?? false
     }
 
     /// LOCAL: renames the saved printer. Only the display name changes; the address,
@@ -3077,5 +3092,19 @@ extension StudioDeviceStore {
         guard canHandOffPrinter, let endpoint, let activeAccessCode,
               let saved = try? credentials.read(serial: endpoint.serial), saved == activeAccessCode else { return nil }
         return try? StudioPrinterHandoff(name: endpoint.displayName, host: endpoint.host, serial: endpoint.serial, accessCode: Data(saved.utf8))
+    }
+}
+
+/// LOCAL (PadSlice): the model a Bambu serial's first three characters name, as a hint
+/// before the printer's report does (its report always wins). Prefixes as listed by
+/// OpenBu (data/PrinterSeries.kt) and Bambu's serial scheme.
+enum StudioPrinterSerialSeries {
+    static func modelCode(_ serial: String) -> String? {
+        switch serial.prefix(3).uppercased() {
+        case "01S": return "C11"   // P1P
+        case "01P": return "C12"   // P1S
+        case "22E": return "N7"    // P2S
+        default: return nil
+        }
     }
 }
