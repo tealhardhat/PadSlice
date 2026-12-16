@@ -989,7 +989,7 @@ struct StudioView: View {
                 if model.workspace != .device {
                     let visible = wide ? sidebarIsVisible : sheet == .inspector
                     StudioIconButton(visible ? "Hide project panel" : "Show project panel",
-                                     symbol: visible ? "sidebar.left" : "sidebar.left.trailinghalf", identifier: "sidebar.toggle") {
+                                     symbol: "sidebar.left", identifier: "sidebar.toggle") { // LOCAL: "sidebar.left.trailinghalf" isn't an SF Symbol (drew nothing)
                         toggleSidebar(wide: wide)
                     }
                     .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))

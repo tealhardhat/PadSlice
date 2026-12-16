@@ -1195,7 +1195,8 @@ struct StudioSidebar: View {
             }
             if let resize = actions.resizeSidebar {
                 StudioIconButton(actions.sidebarExpanded ? "Narrow project panel" : "Widen project panel",
-                                 symbol: actions.sidebarExpanded ? "arrow.right.and.left" : "arrow.left.and.right",
+                                 // LOCAL: "arrow.right.and.left" isn't an SF Symbol (drew nothing).
+                                 symbol: actions.sidebarExpanded ? "arrow.right.and.line.vertical.and.arrow.left" : "arrow.left.and.line.vertical.and.arrow.right",
                                  tint: StudioColor.textSecondary, identifier: "sidebar.resize", action: resize)
                     .accessibilityValue(actions.sidebarExpanded ? "Expanded" : "Compact")
             }
