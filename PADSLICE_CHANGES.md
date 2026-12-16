@@ -2,7 +2,7 @@
 
 PadSlice is a modified version of [Polyform Slicer](https://github.com/jassimalmaadadi-dotcom/PolyformSlicer), based on its Apple 1.1.4 (124.79) source. As the GNU AGPL v3 (section 5a) requires, this file lists what was changed and when. All changes are under the same AGPL v3 terms as the original. In the source, changed code is marked `LOCAL (PadSlice)`. The full history is in this repository's commits.
 
-Tested printers: Bambu Lab P1S and P2S on the local network. Behavior on other printers is not tested.
+Focus: changes here are heavily focused on the Bambu Lab P1S and P2S with the AMS 2 Pro and the standard AMS. They were tested on those printers on the local network; other printers and AMS units (H2D, H2C, X1, A1, AMS Lite, AMS HT) are not tested.
 
 ## 15 December 2026
 
