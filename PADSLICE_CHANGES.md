@@ -1,6 +1,6 @@
 # PadSlice changes
 
-PadSlice is a modified version of [Polyform Slicer](https://github.com/jassimalmaadadi-dotcom/PolyformSlicer), based on its Apple 1.1.4 (124.79) source. As the GNU AGPL v3 (section 5a) requires, this file lists what was changed and when. All changes are under the same AGPL v3 terms as the original. In the source, changed code is marked `LOCAL (PadSlice)`. The full history is in this repository's commits.
+PadSlice is a modified version of [Polyform Slicer](https://github.com/jassimalmaadadi-dotcom/PolyformSlicer), based on its Apple 1.1.5 (124.81) source (originally 1.1.4, 124.79). As the GNU AGPL v3 (section 5a) requires, this file lists what was changed and when. All changes are under the same AGPL v3 terms as the original. In the source, changed code is marked `LOCAL (PadSlice)`. The full history is in this repository's commits.
 
 Focus: changes here are heavily focused on the Bambu Lab P1S and P2S with the AMS 2 Pro and the standard AMS. They were tested on those printers on the local network; other printers and AMS units (H2D, H2C, X1, A1, AMS Lite, AMS HT) are not tested.
 
@@ -54,3 +54,6 @@ Focus: changes here are heavily focused on the Bambu Lab P1S and P2S with the AM
 
 ### Diagnostics
 - Settings → Diagnostics: a show-details switch and an in-app log, covering storage transfers, skip objects, AMS updates, loaded filament and refused commands. Passwords are never logged.
+
+### Polyform Slicer 1.1.5
+- Merged Polyform Slicer 1.1.5 (124.81, tag `v1.1.5-beta.12481`). PadSlice's changes were kept; three files were combined by hand: the runtime link checks (any iOS 27.x SDK), the filament slot "printing" badge (single-nozzle wording), and Files printing (per-printer prints with 1.1.5's usage details).
