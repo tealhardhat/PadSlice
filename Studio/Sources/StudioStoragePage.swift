@@ -899,6 +899,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     }
     private func jobKey(_ id: UUID) -> String? { jobs.first { $0.value.id == id }?.key }
     private let usage: any StudioPrintUsageRecording
+    private let pausedUsage = StudioPausedUsage()
     private var pendingPrintUsage: (id: UUID, startedAt: Date, route: StudioUsageSharing.Route)?
     @Published private(set) var printHistoryIssue: String?
     /// The stored file being checked against the reviewed copy before a print.
@@ -1713,7 +1714,10 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         }
         jobs[printerKey] = pending
         let baseline = StudioLANStartWatch.Report(device.snapshot)
+        pausedUsage.cancel()
         if optedInAtTap && usage.enabled {
+            pausedUsage.prepare(device, usage: usage)
+            usage.printMilestone(.printAttempt, jobKey: id.uuidString, startedAt: admittedAt)
             pendingPrintUsage = (id, admittedAt, device.storedPrintRoute)
         }
         // LOCAL: keep this file's object list so Skip objects can name its parts.
@@ -1729,6 +1733,9 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
             guard (reply["result"] as? String)?.lowercased() == "success" else {
                 updateJob(id, .uncertain, "The printer's answer wasn't a clear yes. Check the printer's screen; Polyform Slicer won't resend it.")
                 return
+            }
+            if let pending = pendingPrintUsage, pending.id == id, usage.enabled {
+                usage.printMilestone(.printAccepted, jobKey: id.uuidString, startedAt: pending.startedAt)
             }
             updateJob(id, .accepted, "Waiting for the printer to report it's printing this file…")
             if !preSkip.isEmpty {
@@ -1752,7 +1759,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         }
     }
 
-    private func updateJob(_ id: UUID, _ state: StudioStoragePrintJob.State, _ detail: String?, matchedFailure: Bool = false) {
+    private func updateJob(_ id: UUID, _ state: StudioStoragePrintJob.State, _ detail: String?, matchedFailure: Bool = false, reason: StudioUsageSharing.PrintMetric? = nil) {
         guard let key = jobKey(id) else { return }
         jobs[key]?.state = state; jobs[key]?.detail = detail
         if let job = jobs[key] {
@@ -1769,8 +1776,16 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         case .completed, .uncertain: event = .printUnconfirmed
         }
         pendingPrintUsage = nil
+        if reason != .printPaused { pausedUsage.cancel() }
         if usage.enabled {
-            usage.printOutcome(event, route: pending.route, jobKey: id.uuidString, startedAt: pending.startedAt)
+            let category: StudioUsageSharing.PrintMetric?
+            switch state {
+            case .notSent: category = .printPreflightFailed
+            case .failed: category = .printCommandFailed
+            case .attention where matchedFailure: category = .printPrinterFailed
+            default: category = reason
+            }
+            usage.printOutcome(event, route: pending.route, jobKey: id.uuidString, startedAt: pending.startedAt, reason: category)
         }
     }
 
@@ -1820,15 +1835,21 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
                     self.updateJob(id, .printing, "Seen in the printer's report: it's running this file.")
                     return
                 case .attention(let what)?:
+                    let paused = report.state?.uppercased() == "PAUSE"
+                    if paused, let pending = self.pendingPrintUsage, pending.id == id {
+                        self.pausedUsage.observe(device, usage: self.usage, id: id, created: pending.startedAt,
+                                                 serialHash: binding.printerSHA256, session: binding.mqttSession,
+                                                 file: marker, stored: true)
+                    }
                     self.updateJob(id, .attention, what + (snapshot.errorSummary.map { " " + $0 + "." } ?? "") + " Check the printer's screen.",
-                                   matchedFailure: watch.matchedFailure)
+                                   matchedFailure: watch.matchedFailure, reason: paused ? .printPaused : nil)
                     return
                 case .preparing?:
                     self.updateJob(id, .accepted, "The printer is preparing (heating, leveling, calibrating).")
                 case nil: break
                 }
             }
-            self?.updateJob(id, .uncertain, "The printer accepted the job but hasn't reported printing it. Check its screen.")
+            self?.updateJob(id, .uncertain, "The printer accepted the job but hasn't reported printing it. Check its screen.", reason: .printTimeout)
         }
     }
 
