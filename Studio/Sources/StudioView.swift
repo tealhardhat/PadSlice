@@ -2805,13 +2805,10 @@ struct StudioWorkspaceLiveTabs: View {
                        .init(workspace: .preview, symbol: "square.3.layers.3d"),
                        .init(workspace: .device, symbol: "printer", status: deviceStatus)],
                 select: select, reason: reason, observationOwner: device)
-            if let fleet, fleet.members.count > 1, !fleet.printers.isEmpty {
-                Button { device.showsConnection = true } label: {
-                    StudioSymbol("chevron.down", size: 12, weight: .semibold, color: StudioColor.textSecondary)
-                        .frame(width: StudioSize.minimumTarget, height: StudioSize.minimumTarget).contentShape(Rectangle())
-                }
-                .accessibilityLabel("Printers").accessibilityValue(fleet.picked.endpoint?.displayName ?? "")
-                .accessibilityIdentifier("workspace.printers")
+            // LOCAL (PadSlice): the iPhone's printer menu (switch, Add printer), plus the
+            // Connection sheet this arrow used to open. Shown with one printer too.
+            if let fleet, !fleet.printers.isEmpty {
+                StudioPrinterArrow(fleet: fleet, openConnection: { device.showsConnection = true })
             }
         }
         .studioChrome()

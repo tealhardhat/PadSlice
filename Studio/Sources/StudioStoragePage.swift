@@ -1064,8 +1064,8 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         if let lanPrinter {
             if lanPrinter.fileTransfers.blockingRecord != nil { return "Finish or check the file transfer in the Print sheet first." }
             if let issue = lanPrinter.recordIssue { return issue }
-            if lanPrinter.watchingJob != nil { return "The last print from the Print sheet is still starting on the printer. Wait until it reports printing." }
-            if lanPrinter.blockingJob != nil { return "Finish or check the last print in the Print sheet first." }
+            if lanPrinter.watchingJob(for: device) != nil { return "The last print from the Print sheet is still starting on the printer. Wait until it reports printing." }
+            if lanPrinter.blockingJob(for: device) != nil { return "Finish or check the last print in the Print sheet first." }
         } else if let reason = ledgerBlock() { return reason }
         if let controller, let reason = StudioPrintRouteGate.controllerLedgerBlocker(of: controller) { return reason }
         return nil

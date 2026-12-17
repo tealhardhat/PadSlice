@@ -184,7 +184,11 @@ struct StudioLANPrintJob: Codable, Equatable, Identifiable {
         case id, createdAt, state, taskName, remoteFile, uploadedBytes, totalBytes, reason, acknowledged, commandAccepted
         case route, artifactID, macState, macStage, macUploadedBytes, macTotalBytes, macRecordMissing
         case macControllerID, macPrinterScope, settledOnIPad, macReportsRunningOnly, pendingUsageRoute
+        case printerSHA256
     }
+    /// LOCAL (PadSlice): the printer a direct print went to (its serial's SHA-256). nil on
+    /// records made before PadSlice stored it: those block every printer, as before.
+    var printerSHA256: String?
 
     var finished: Bool {
         if route == .viaMac { return [.sent, .printing, .completed, .attention, .unconfirmed, .failed, .uncertain].contains(state) }
@@ -313,6 +317,8 @@ extension StudioLANPrintJob {
         settledOnIPad = try values.decodeIfPresent(Bool.self, forKey: .settledOnIPad) ?? false
         // An unknown analytics value cannot make print history unreadable.
         pendingUsageRoute = try? values.decode(StudioUsageSharing.Route.self, forKey: .pendingUsageRoute)
+        printerSHA256 = (try? values.decodeIfPresent(String.self, forKey: .printerSHA256))
+            .flatMap { $0 }.flatMap { StudioControllerReviewValidation.digest($0) ? $0 : nil }
     }
 
     /// The iPad state for the Mac's job state. Anything unknown is uncertain.
@@ -403,11 +409,20 @@ struct StudioLANStartWatch: Equatable, Sendable {
     /// A busy state (not IDLE/FINISH/FAILED) was reported after the command.
     private(set) var sawBusy = false
     private(set) var matchedFailure = false
+    /// LOCAL (PadSlice): this print's own file was reported after the command.
+    private(set) var claimed = false
 
     static let stoppedBeforeStart = "The print stopped before it started (canceled or failed)."
 
     init(marker: String, taskName: String, baseline: Report) {
         self.marker = marker; self.taskName = taskName; self.baseline = baseline
+    }
+
+    /// "plate_1.gcode", "Metadata/plate_2.gcode", "/data/Metadata/plate_3.gcode".
+    static func isPlateFile(_ path: String?) -> Bool {
+        guard let name = path?.split(separator: "/").last.map(String.init)?.lowercased(),
+              name.hasPrefix("plate_"), name.hasSuffix(".gcode") else { return false }
+        return Int(name.dropFirst(6).dropLast(6)) != nil
     }
 
     /// A report from a new connection (even to the same printer), or a stale
@@ -426,7 +441,14 @@ struct StudioLANStartWatch: Equatable, Sendable {
         let idle = ["IDLE", "FINISH", "FAILED"].contains(state)
         let backToIdle = sawBusy && idle
         if stateMoved, !state.isEmpty, !idle { sawBusy = true }
-        let ours = !marker.isEmpty && (report.gcodeFile ?? "").contains(marker)
+        let byFile = !marker.isEmpty && (report.gcodeFile ?? "").contains(marker)
+        if byFile { claimed = true }
+        // LOCAL (PadSlice): once printing, P1/P2-series firmware reports the 3MF's
+        // plate ("/data/Metadata/plate_1.gcode") instead of the uploaded file, and a
+        // quick PREPARE can come and go between reports. After the state moved, the
+        // plate file under this print's own task name is this print.
+        let byPlate = stateMoved && Self.isPlateFile(report.gcodeFile) && report.jobName == taskName && !taskName.isEmpty
+        let ours = byFile || byPlate
         guard ours else {
             if backToIdle { return .attention(Self.stoppedBeforeStart) }
             // A changed task name alone is only a hint that the printer is
@@ -591,8 +613,25 @@ extension StudioLANStartWatch.Report {
     }
     /// The job whose start is being watched. While set, no other print starts
     /// (the printer can still report IDLE while it reads the file).
-    @Published private(set) var watchingJob: UUID?
-    private var watchTask: Task<Void, Never>?
+    /// LOCAL (PadSlice): one start watch per printer (job id → printer SHA-256, "" if unknown).
+    @Published private(set) var watchingJobs: [UUID: String] = [:]
+    private var watchTasks: [UUID: Task<Void, Never>] = [:]
+    /// A start watch on any printer.
+    var watchingJob: UUID? { watchingJobs.keys.first }
+    static func printerKey(_ device: StudioDeviceStore?) -> String? {
+        device?.endpoint.map { StudioRemotePrintPolicy.printerSerialSHA256($0.serial) }
+    }
+    /// A start watch on this printer (or one whose printer isn't known). Any printer without a device.
+    func watchingJob(for device: StudioDeviceStore?) -> UUID? {
+        guard let key = Self.printerKey(device) else { return watchingJob }
+        return watchingJobs.first { $0.value == key || $0.value.isEmpty }?.key
+    }
+    /// The job blocking a new print on this printer: its own, or one whose printer isn't
+    /// known (older records, the Mac route). Any printer without a device.
+    func blockingJob(for device: StudioDeviceStore?) -> StudioLANPrintJob? {
+        guard let key = Self.printerKey(device) else { return blockingJob }
+        return jobs.last { $0.blocks && ($0.route == .viaMac || $0.printerSHA256 == nil || $0.printerSHA256 == key) }
+    }
     private let recordURL: URL?
     private let usage: any StudioPrintUsageRecording
     private let pausedUsage = StudioPausedUsage()
@@ -622,7 +661,7 @@ extension StudioLANStartWatch.Report {
     /// and settles every print and file transfer still blocking new ones (not one being sent
     /// right now). Claims nothing about those prints and never resends them.
     func clearStuck() {
-        watchTask?.cancel(); watchTask = nil; watchingJob = nil
+        watchTasks.values.forEach { $0.cancel() }; watchTasks = [:]; watchingJobs = [:]
         let inFlight = isSending ? startingJob?.id : nil
         var cleared = 0
         for index in jobs.indices where jobs[index].blocks && jobs[index].id != inFlight {
@@ -771,8 +810,8 @@ extension StudioLANStartWatch.Report {
                flushReviewBeforeUpload: () -> String? = { nil },
                created: (UUID) -> Void = { _ in }) async throws {
         guard recordIssue == nil else { throw StudioLANPrintError.historyUnavailable }
-        guard !isSending, watchingJob == nil, fileTransfers.blockingRecord == nil else { throw StudioLANPrintError.busy }
-        guard blockingJob == nil else { throw StudioLANPrintError.blocked }
+        guard !isSending, watchingJob(for: device) == nil, fileTransfers.blockingRecord == nil else { throw StudioLANPrintError.busy }
+        guard blockingJob(for: device) == nil else { throw StudioLANPrintError.blocked }
         // project_file names Metadata/plate_<plateIndex>.gcode: Bambu's plates 1...36.
         guard (1...36).contains(request.plateIndex) else { throw StudioLANPrintError.packageUnavailable }
         if let other = blockedElsewhere() { throw StudioLANPrintError.otherLedger(other) }
@@ -801,6 +840,7 @@ extension StudioLANStartWatch.Report {
         jobs.append(StudioLANPrintJob(id: id, createdAt: Date(), state: .uploading, taskName: request.taskName,
                                       totalBytes: size.intValue,
                                       pendingUsageRoute: !request.isCalibrationTask && usage.enabled ? .unknown : nil))
+        jobs[jobs.count - 1].printerSHA256 = StudioRemotePrintPolicy.printerSerialSHA256(access.serial)
         do { try persist() } catch { jobs.removeLast(); throw StudioLANPrintError.recordUnavailable }
         pausedUsage.cancel()
         companionUsageBinding = nil
@@ -1045,14 +1085,14 @@ extension StudioLANStartWatch.Report {
                                   session: UUID, device: StudioDeviceStore, a1Evidence: StudioA1StartObservation?,
                                   requiresTaskID: Bool = false) {
         let watch = StudioLANStartWatch(marker: String(file.prefix { $0 != "." }), taskName: taskName, baseline: baseline)
-        watchingJob = id
-        watchTask = Task { [weak self] in
+        watchingJobs[id] = Self.printerKey(device) ?? ""
+        watchTasks[id] = Task { [weak self] in
             await self?.watchStart(id, watch: watch, session: session, device: device,
                                    a1Evidence: a1Evidence, requiresTaskID: requiresTaskID)
-            // A watch the owner stopped may finish after a newer one began.
-            guard let self, self.watchingJob == id else { return }
-            self.watchingJob = nil
-            self.watchTask = nil
+            // A watch the owner stopped may finish after it was cleared.
+            guard let self, self.watchingJobs[id] != nil else { return }
+            self.watchingJobs[id] = nil
+            self.watchTasks[id] = nil
         }
     }
 
@@ -1067,7 +1107,7 @@ extension StudioLANStartWatch.Report {
         var sessionLostAt: ContinuousClock.Instant?
         let checkingUntil = ContinuousClock.now + .seconds(30)
         func followPause() {
-            guard let job = jobs.last, job.id == id, job.commandAccepted,
+            guard let job = jobs.first(where: { $0.id == id }), job.commandAccepted,
                   let file = job.remoteFile, let serial = device.endpoint?.serial else { return }
             pausedUsage.observe(device, usage: usage, id: id, created: job.createdAt,
                                 serialHash: StudioRemotePrintPolicy.printerSerialSHA256(serial),
@@ -1119,6 +1159,8 @@ extension StudioLANStartWatch.Report {
                 continue
             }
             guard let snapshot = device.snapshot, snapshot.state != nil else { continue }
+            StudioDiag.log("lanStart.watch." + (device.endpoint?.displayName ?? "printer"),
+                           "state=\(snapshot.state ?? "-") file=\(snapshot.gcodeFile ?? "-") task=\(snapshot.jobName ?? "-") want=\(watch.marker)|\(watch.taskName) fresh=\(fresh) sameSession=\(current == session)")
             switch watch.observe(StudioLANStartWatch.Report(snapshot), session: current,
                                  expectedSession: session, isFresh: fresh) {
             case .attention(let what)?:

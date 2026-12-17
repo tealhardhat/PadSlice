@@ -549,7 +549,7 @@ struct StudioPrintSheet: View {
     /// This sheet's job, or an earlier one that still needs checking.
     private var job: StudioLANPrintJob? {
         if let jobID { return lan.jobs.first { $0.id == jobID } }
-        return lan.blockingJob
+        return lan.blockingJob(for: device)
     }
     private var printerName: String {
         device.snapshot?.printerName ?? device.endpoint?.displayName ?? "Printer"
@@ -805,7 +805,7 @@ struct StudioPrintSheet: View {
     private var gate: StudioPrintRouteGate {
         StudioPrintRouteGate(canSendLocal: device.canSendLocalPrinterCommands,
             mac: link?.remotePrintReadinessForPrinter(expectedPrinterSerialSHA256),
-            ledgerBlocking: lan.blockingJob != nil || lan.recordIssue != nil, watching: lan.watchingJob != nil,
+            ledgerBlocking: lan.blockingJob(for: device) != nil || lan.recordIssue != nil, watching: lan.watchingJob(for: device) != nil,
             controllerAttemptUnresolved: controller?.attempt != nil,
             macPrintBlocks: controller?.status?.lan_print?.blocks == true,
             bridgePrintBlocks: controller?.bridgePrintBlocks == true, packageBytes: packageBytes,
@@ -1089,7 +1089,7 @@ struct StudioPrintSheet: View {
         guard let package, model.printPreparationProblem(package, plate: chosenPlate.index) == nil else { return false }
         return routeIdentityBlock(fileRoute) == nil && !preparing && !sending && job == nil && fileOnlyModelProblem == nil &&
         fileTransfers.blockingRecord == nil && fileTransfers.issue == nil &&
-        lan.blockingJob == nil && lan.watchingJob == nil && !lan.isSending &&
+        lan.blockingJob(for: device) == nil && lan.watchingJob(for: device) == nil && !lan.isSending &&
         StudioStorageStore.printFromStorageBlocker(for: device) == nil && !StudioStorageStore.shared.isBusy &&
         (StudioFileSender.usesFixture || (!device.connectionUsesRemoteAccess && device.localPrintAccess() != nil) ||
          StudioRemoteStorage.identity(controller: controller, device: device) != nil)
@@ -1120,7 +1120,7 @@ struct StudioPrintSheet: View {
                 blocked: {
                     if let issue = model.printPreparationProblem(package, plate: submittedPlate) { return issue }
                     if !transport.isCurrent() { return "The printer connection changed. Try again." }
-                    if lan.blockingJob != nil || lan.watchingJob != nil || lan.isSending { return "A print is being sent." }
+                    if lan.blockingJob(for: device) != nil || lan.watchingJob(for: device) != nil || lan.isSending { return "A print is being sent." }
                     if let mismatch = fileOnlyModelProblem { return mismatch }
                     return StudioStorageStore.printFromStorageBlocker(for: device)
                 })
@@ -1967,10 +1967,10 @@ struct StudioPrintSheet: View {
             return (nozzles, printerRefreshAction)
         }
         if let operation = printerOperationInFlight { return (operation, ("Open printer", { close(); showPrinter() })) }
-        if lan.watchingJob != nil {
+        if lan.watchingJob(for: device) != nil {
             return ("The last print is still starting on the printer.", ("Open printer", { close(); showPrinter() }))
         }
-        if lan.blockingJob != nil { return ("A previous print needs checking first.", nil) }
+        if lan.blockingJob(for: device) != nil { return ("A previous print needs checking first.", nil) }
         if let storage = StudioStorageStore.printFromStorageBlocker(for: device) { return (storage, ("Open printer", { close(); showPrinter() })) }
         if let controller, let motion = controller.attempt, [.jog, .home].contains(motion.request.kind) {
             let name = motion.request.kind == .home ? "Home" : "move"

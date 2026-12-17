@@ -502,11 +502,13 @@ extension StudioPrinterRosterStore {
 /// only from Settings; with two or more it also switches between them.
 struct StudioPrinterArrow: View {
     @ObservedObject var fleet: StudioPrinterFleet
+    /// LOCAL (PadSlice): iPad only, the full Connection sheet the arrow used to open.
+    var openConnection: (() -> Void)? = nil
 
     private var canAddPrinter: Bool { fleet.canAdd && fleet.members.first?.store.endpoint != nil }
 
     var body: some View {
-        if fleet.printers.count > 1 || canAddPrinter {
+        if fleet.printers.count > 1 || canAddPrinter || openConnection != nil {
             Menu {
                 if fleet.printers.count > 1 {
                     Section {
@@ -527,6 +529,14 @@ struct StudioPrinterArrow: View {
                         Label("Add printer", systemImage: "plus")
                     }
                     .accessibilityIdentifier("workspace.printers.add")
+                }
+                if let openConnection {
+                    Section {
+                        Button(action: openConnection) {
+                            Label("Printer connection…", systemImage: "antenna.radiowaves.left.and.right")
+                        }
+                        .accessibilityIdentifier("workspace.printers.connection")
+                    }
                 }
             } label: {
                 StudioSymbol("chevron.down", size: 12, weight: .semibold, color: StudioColor.textSecondary)
