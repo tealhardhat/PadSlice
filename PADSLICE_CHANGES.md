@@ -24,6 +24,8 @@ Focus: changes here are heavily focused on the Bambu Lab P1S and P2S with the AM
 - P1S: reprinting works (its file server needs "/name" instead of "./name").
 - Review print keeps a current printer report, so it no longer blocks with "Waiting for a current printer report".
 - A started print is recognized when the printer reports `plate_N.gcode` and the task name, so it no longer blocks new prints for 25 minutes.
+- Apple Pencil Pro: squeeze opens a ring of the Prepare tools under the Pencil tip; squeeze and double-tap follow the iPad's Apple Pencil settings (switch to previous tool, switch to eraser in Paint).
+- Paint: optional Pencil pressure brush size (a quarter of the brush size when light, the full size when firm, in 6 steps).
 - The Show project panel and Narrow project panel buttons no longer go blank (they named SF Symbols that do not exist).
 - Icon-only controls show their name while Apple Pencil hovers over them (iPadOS tooltips appear only for a trackpad or mouse); disabled ones show the name and why they are disabled.
 - Each printer has its own print-from-storage record, so a print still starting on one printer no longer blocks Files printing on another.

@@ -138,6 +138,17 @@ struct StudioPaintSectionGeometry: Equatable, Sendable {
     @Published var fingersPaint: Bool
     /// Remembers that a Pencil has painted (UserDefaults), so fingers start as view controls.
     static let pencilUsedKey = "paint.pencilUsed"
+    /// LOCAL (PadSlice): Pencil pressure sets the brush, from a quarter of `size` (light) to all of it (firm).
+    @Published var pressureSizing = UserDefaults.standard.bool(forKey: "paint.pressureSizing") {
+        didSet { UserDefaults.standard.set(pressureSizing, forKey: "paint.pressureSizing") }
+    }
+    /// Pressure in 6 steps: each change of size starts a new paint command, so a
+    /// smooth value would split a stroke into many and could slow painting down.
+    nonisolated static func pressureScale(_ pressure: Double) -> Double {
+        let firm = min(max(pressure / 0.6, 0), 1)   // a firm press reaches full size
+        let step = (firm * 5).rounded() / 5
+        return 0.25 + 0.75 * step
+    }
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = .standard) {
@@ -264,15 +275,25 @@ struct StudioPaintSectionGeometry: Equatable, Sendable {
     }
 
     /// A finger or Pencil touched the object (or moved): one captured brush step.
-    func stroke(origin: SIMD3<Double>, direction: SIMD3<Double>, camera: SIMD3<Double>, starts: Bool) {
+    func stroke(origin: SIMD3<Double>, direction: SIMD3<Double>, camera: SIMD3<Double>, starts: Bool, pressure: Double? = nil) {
         guard active, acceptingStrokes, !hasPendingFailure else { return }
-        let settings = StudioPaintBatch.Settings(tool: tool, radius: size, state: state, height: bandHeight,
+        var radius = size
+        if pressureSizing, let pressure, tool == .circle || tool == .sphere {
+            radius = max(minimumSize, (size * Self.pressureScale(pressure) * 10).rounded() / 10)
+        }
+        let settings = StudioPaintBatch.Settings(tool: tool, radius: radius, state: state, height: bandHeight,
             angle: kind == .colour && !fillEdges ? -1 : fillAngle,
             overhang: kind == .supports && overhangsOnly ? overhangAngle : nil, section: sectionPlane, camera: camera)
         commands.append(.init(rays: [(origin, direction)], starts: starts, settings: settings))
     }
 
     func undo() async { guard acceptingStrokes else { return }; _ = await commands.submit(.undo) }
+
+    /// LOCAL (PadSlice): Pencil "switch to eraser" flips between Erase and the last paint state.
+    private var stateBeforeErase = 1
+    func toggleEraser() {
+        if state == 0 { state = stateBeforeErase } else { stateBeforeErase = state; state = 0 }
+    }
     func redo() async { guard acceptingStrokes else { return }; _ = await commands.submit(.redo) }
     func eraseAll() async { guard acceptingStrokes else { return }; _ = await commands.submit(.eraseAll) }
     func gapFill(_ area: Double) async { guard acceptingStrokes else { return }; _ = await commands.submit(.gapFill(area)) }
@@ -678,6 +699,20 @@ struct StudioPaintBar: View {
                     canLess: session.size > session.minimumSize, canMore: session.size < 8,
                     down: { session.size = (session.size - 0.2 * (session.size > 1 ? 2.5 : 1)).rounded(toPlaces: 1) },
                     up: { session.size = (session.size + 0.2 * (session.size >= 1 ? 2.5 : 1)).rounded(toPlaces: 1) })
+            // LOCAL (PadSlice): press harder for a bigger brush (Pencil only).
+            Button { session.pressureSizing.toggle() } label: {
+                Image(systemName: "pencil.tip")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(session.pressureSizing ? StudioColor.segmentSelectedText : StudioColor.textSecondary)
+                    .frame(width: 36, height: 36)
+                    .background(session.pressureSizing ? StudioColor.segmentSelected : .clear, in: Circle())
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .studioIconButton(session.pressureSizing ? "Pencil pressure sets brush size: on" : "Pencil pressure sets brush size: off",
+                              symbol: "pencil.tip")
+            .accessibilityAddTraits(session.pressureSizing ? .isSelected : [])
+            .accessibilityIdentifier("paint.pressure")
         case .height:
             stepper(value: session.bandHeight, unit: "mm", id: "paint.height", less: "Lower band", more: "Taller band",
                     canLess: session.bandHeight > 0.2, canMore: session.bandHeight < 50,

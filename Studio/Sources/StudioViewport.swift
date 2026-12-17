@@ -4481,6 +4481,8 @@ struct StudioViewport: UIViewRepresentable {
                 // The first Pencil stroke hands fingers back to the view (StudioPaintSession.pencilTouched).
                 if mode == .paint, touch.type == .pencil { paintSession?.pencilTouched() }
                 let accepted = mode == .paint && !displayingPreview && (touch.type == .pencil || (paintWithFingers && touch.type == .direct))
+                // LOCAL (PadSlice): the Pencil's touch, for its pressure while it paints.
+                if accepted, gestureRecognizer.state == .possible { paintTouch = touch.type == .pencil ? touch : nil }
                 if accepted, gestureRecognizer.state == .possible { painterIsFinger = touch.type == .direct }
                 return accepted
             }
@@ -4854,9 +4856,16 @@ struct StudioViewport: UIViewRepresentable {
             painter?.isEnabled = true
         }
 
+        /// LOCAL (PadSlice): the painting Pencil touch (nil for a finger).
+        private weak var paintTouch: UITouch?
         private func paint(at point: CGPoint, starts: Bool) {
             guard let (origin, direction) = ray(at: point) else { return }
-            paintSession?.stroke(origin: SIMD3<Double>(origin), direction: SIMD3<Double>(direction), camera: SIMD3<Double>(eye), starts: starts)
+            var pressure: Double?
+            if let touch = paintTouch, touch.type == .pencil, touch.maximumPossibleForce > 0 {
+                pressure = Double(touch.force / touch.maximumPossibleForce)
+            }
+            paintSession?.stroke(origin: SIMD3<Double>(origin), direction: SIMD3<Double>(direction), camera: SIMD3<Double>(eye),
+                                 starts: starts, pressure: pressure)
         }
         private func failAllocation() {
             allocationFailed = true

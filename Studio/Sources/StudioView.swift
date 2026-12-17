@@ -1572,7 +1572,9 @@ struct StudioView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: model.canvasMode)
-        .animation(.easeOut(duration: 0.2), value: model.multiSelectMode))
+        .animation(.easeOut(duration: 0.2), value: model.multiSelectMode)
+        // LOCAL (PadSlice): Apple Pencil squeeze (tool palette) and double-tap.
+        .modifier(pencilActions))
         let selection = AnyView(chrome
         .onChange(of: model.selectedObjectID) { _, _ in
             if model.selectedObject != nil { selectedPrimeTower = nil }
@@ -2222,6 +2224,28 @@ struct StudioView: View {
         }
         .accessibilityLabel("Camera and navigation")
         .accessibilityIdentifier("camera.menu")
+    }
+
+    /// LOCAL (PadSlice): Pencil squeeze and double-tap (StudioPencil.swift).
+    private var pencilActions: StudioPencilActions {
+        let model = model
+        let paint = paintSession
+        return StudioPencilActions(
+            enabled: model.workspace == .prepare && model.hasObjects && model.gcodeViewer == nil && !settingsOpen && sheet == nil,
+            items: model.workspace == .prepare && model.hasObjects ? canvasToolItems : [],
+            undoTitle: model.canUndo && !model.busy ? model.undoHistory.undoTitle : nil,
+            undo: { if model.canUndo && !model.busy { Task { await model.undo() } } },
+            mode: model.canvasMode,
+            goTo: { target in
+                switch target {
+                case .select: model.exitCanvasMode()
+                case .paint: if model.canvasMode == .select { startPainting(paint.kind) }
+                default:
+                    // Paint ends first; the next double-tap then goes on from Select.
+                    if model.canvasMode == .paint { model.exitCanvasMode() } else { _ = model.toggleCanvasMode(target) }
+                }
+            },
+            toggleEraser: model.canvasMode == .paint ? { paint.toggleEraser() } : nil)
     }
 
     /// Bambu Studio's labelled canvas toolbar (redesign spec 2.3.1). Tools
