@@ -190,6 +190,18 @@ extension StudioFileSending {
     private var progressAt: ContinuousClock.Instant?
     var blockingRecord: StudioFileTransferRecord? { records.last(where: \.blocks) }
     var latest: StudioFileTransferRecord? { records.last }
+    /// LOCAL (PadSlice): the transfer blocking this printer (its serial SHA-256). Any printer when nil.
+    func blockingRecord(forPrinter key: String?) -> StudioFileTransferRecord? {
+        guard let key else { return blockingRecord }
+        return records.last { $0.blocks && $0.printerSHA256 == key }
+    }
+    /// LOCAL (PadSlice): this printer's latest transfer. Any printer when nil.
+    func latest(forPrinter key: String?) -> StudioFileTransferRecord? {
+        guard let key else { return latest }
+        return records.last { $0.printerSHA256 == key }
+    }
+    /// A transfer that still blocks (any printer).
+    func stillBlocks(_ id: UUID) -> Bool { records.first { $0.id == id }?.blocks == true }
     var isSending: Bool { activeID != nil }
 
     init(storageRoot: URL?, background: StudioBackgroundActivity = .application,
@@ -213,7 +225,7 @@ extension StudioFileSending {
     func send(package: StudioPrintPackage, title: String, using sender: any StudioFileSending,
               blocked: () -> String? = { nil }) async throws {
         guard issue == nil else { throw StudioFileTransferError.history }
-        guard activeID == nil, blockingRecord == nil else { throw StudioFileTransferError.busy }
+        guard activeID == nil, blockingRecord(forPrinter: sender.identity.printerSHA256) == nil else { throw StudioFileTransferError.busy }
         guard blocked() == nil else { throw StudioFileTransferError.busy }
         guard sender.isCurrent(), StudioControllerReviewValidation.digest(sender.identity.printerSHA256),
               let size = (try FileManager.default.attributesOfItem(atPath: package.url.path)[.size] as? NSNumber)?.intValue,
@@ -278,7 +290,8 @@ extension StudioFileSending {
     }
     func checkWithMac(controller: StudioControllerStore?, device: StudioDeviceStore, acknowledge: Bool = false,
                       expectedID: UUID? = nil) async {
-        guard activeID == nil, checkingID == nil, let record = blockingRecord,
+        guard activeID == nil, checkingID == nil,
+              let record = expectedID.flatMap({ id in records.first { $0.id == id && $0.blocks } }) ?? blockingRecord,
               record.state == .uncertain, record.controllerID != nil, expectedID == nil || expectedID == record.id else { return }
         guard let (target, identity) = StudioRemoteStorage.recoveryTarget(record, controller: controller, device: device),
               let api = target.remotePrintAPI else {
@@ -287,7 +300,7 @@ extension StudioFileSending {
         }
         let generation = target.recoveryConnectionGeneration
         func stillCurrent() -> Bool {
-            guard blockingRecord?.id == record.id, generation == target.recoveryConnectionGeneration,
+            guard stillBlocks(record.id), generation == target.recoveryConnectionGeneration,
                   let (current, refreshed) = StudioRemoteStorage.recoveryTarget(record, controller: controller, device: device)
             else { return false }
             return current === target && refreshed == identity && current.remotePrintAPI === api

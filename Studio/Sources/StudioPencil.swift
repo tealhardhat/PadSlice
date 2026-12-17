@@ -168,3 +168,22 @@ struct StudioPencilPalette: View {
         .studioDisabledReason(item.reason, name: item.title)
     }
 }
+
+/// LOCAL (PadSlice): Settings > Apple Pencil (iPad).
+struct StudioPencilSettingsSection: View {
+    @AppStorage("pencil.barrelRoll") private var barrelRoll = true
+    var body: some View {
+        Section {
+            Toggle(isOn: $barrelRoll) {
+                Label {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Rotate with barrel roll")
+                        Text("Apple Pencil Pro: hover over Prepare with a part selected and roll the Pencil to spin it. Pause to apply.")
+                            .font(.subheadline).foregroundStyle(StudioColor.textSecondary)
+                    }
+                } icon: { Image(systemName: "pencil.and.outline") }
+            }
+            .accessibilityIdentifier("app.settings.pencil.barrelRoll")
+        } header: { StudioFormHeader("Apple Pencil") }
+    }
+}

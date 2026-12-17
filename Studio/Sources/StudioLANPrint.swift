@@ -810,7 +810,8 @@ extension StudioLANStartWatch.Report {
                flushReviewBeforeUpload: () -> String? = { nil },
                created: (UUID) -> Void = { _ in }) async throws {
         guard recordIssue == nil else { throw StudioLANPrintError.historyUnavailable }
-        guard !isSending, watchingJob(for: device) == nil, fileTransfers.blockingRecord == nil else { throw StudioLANPrintError.busy }
+        guard !isSending, watchingJob(for: device) == nil, !fileTransfers.isSending,
+              fileTransfers.blockingRecord(forPrinter: Self.printerKey(device)) == nil else { throw StudioLANPrintError.busy }
         guard blockingJob(for: device) == nil else { throw StudioLANPrintError.blocked }
         // project_file names Metadata/plate_<plateIndex>.gcode: Bambu's plates 1...36.
         guard (1...36).contains(request.plateIndex) else { throw StudioLANPrintError.packageUnavailable }

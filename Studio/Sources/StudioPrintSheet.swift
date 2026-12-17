@@ -856,7 +856,7 @@ struct StudioPrintSheet: View {
         .alert("Have you checked storage?", isPresented: Binding(
             get: { reviewTransfer != nil }, set: { if !$0 { reviewTransfer = nil } }), presenting: reviewTransfer) { record in
             Button("I checked storage") {
-                guard fileTransfers.blockingRecord?.id == record.id else { return }
+                guard fileTransfers.stillBlocks(record.id) else { return }
                 if record.controllerID == nil { fileTransfers.acknowledge(record.id) }
                 else { checkTransfer(record, acknowledge: true) }
             }
@@ -1043,8 +1043,11 @@ struct StudioPrintSheet: View {
         }
     }
 
+    /// LOCAL (PadSlice): file transfers are shown and gate prints per printer.
+    private var transferKey: String? { StudioLANPrinter.printerKey(device) }
+
     @ViewBuilder private var fileTransferPanel: some View {
-        if let record = fileTransfers.blockingRecord ?? fileTransfers.latest {
+        if let record = fileTransfers.blockingRecord(forPrinter: transferKey) ?? fileTransfers.latest(forPrinter: transferKey) {
             VStack(alignment: .leading, spacing: StudioSpace.x8) {
                 Label(record.state == .completed ? "File saved" : "File transfer", systemImage: "doc.badge.arrow.up")
                     .studioFont(.body, weight: .semibold)
@@ -1053,7 +1056,7 @@ struct StudioPrintSheet: View {
                     Text("Destination: " + transferPrinterName(record)).studioFont(.footnote)
                         .accessibilityIdentifier("print.fileTransfer.destination")
                 }
-                if fileTransfers.isSending {
+                if fileTransfers.activeID == record.id {
                     ProgressView(value: Double(fileTransfers.sentBytes), total: Double(max(1, record.byteCount)))
                     Button(record.controllerID == nil ? "Stop transfer" : "Stop waiting") { fileTransfers.cancel() }
                         .buttonStyle(.studioSecondary)
@@ -1088,7 +1091,7 @@ struct StudioPrintSheet: View {
     private var canSendFileOnly: Bool {
         guard let package, model.printPreparationProblem(package, plate: chosenPlate.index) == nil else { return false }
         return routeIdentityBlock(fileRoute) == nil && !preparing && !sending && job == nil && fileOnlyModelProblem == nil &&
-        fileTransfers.blockingRecord == nil && fileTransfers.issue == nil &&
+        fileTransfers.blockingRecord(forPrinter: transferKey) == nil && !fileTransfers.isSending && fileTransfers.issue == nil &&
         lan.blockingJob(for: device) == nil && lan.watchingJob(for: device) == nil && !lan.isSending &&
         StudioStorageStore.printFromStorageBlocker(for: device) == nil && !StudioStorageStore.shared.isBusy &&
         (StudioFileSender.usesFixture || (!device.connectionUsesRemoteAccess && device.localPrintAccess() != nil) ||
@@ -1923,7 +1926,8 @@ struct StudioPrintSheet: View {
         if job != nil { return ("Check the existing print before starting another.", nil) }
         if reviewingPreviousMotion { return ("Checking the previous action…", nil) }
         if let issue = lan.recordIssue { return (issue, nil) }
-        if fileTransfers.blockingRecord != nil { return ("Finish or check the file transfer above before printing.", nil) }
+        if fileTransfers.blockingRecord(forPrinter: transferKey) != nil { return ("Finish or check the file transfer above before printing.", nil) }
+        if fileTransfers.isSending { return ("A file is being sent to another printer. Wait a moment.", nil) }
         guard let package else { return ("Prepare this plate before printing.", ("Back to Prepare", { backToPrepare() })) }
         if let issue = model.printPreparationProblem(package, plate: chosenPlate.index) {
             return (issue, ("Back to Prepare", { backToPrepare() }))

@@ -1116,6 +1116,11 @@ struct StudioViewport: UIViewRepresentable {
             host.addInteraction(UIContextMenuInteraction(delegate: self))
             let hover = UIHoverGestureRecognizer(target: self, action: #selector(hoverFace(_:)))
             host.addGestureRecognizer(hover)
+            // LOCAL (PadSlice): Apple Pencil Pro barrel roll spins the selection (Pencil only).
+            let roll = UIHoverGestureRecognizer(target: self, action: #selector(pencilRoll(_:)))
+            roll.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+            roll.delegate = self
+            host.addGestureRecognizer(roll); rollHover = roll
             host.canvasElement.accessibilityCustomActions = [
                 UIAccessibilityCustomAction(name: "Fit model") { [weak self] _ in self?.apply(.fitAll); return true },
                 UIAccessibilityCustomAction(name: "Zoom in") { [weak self] _ in self?.apply(.zoomIn); return true },
@@ -4355,6 +4360,88 @@ struct StudioViewport: UIViewRepresentable {
             }
         }
 
+        // MARK: Pencil Pro barrel roll (LOCAL PadSlice)
+
+        /// Settings > Apple Pencil > Rotate with barrel roll (on unless turned off).
+        static var barrelRollEnabled: Bool { UserDefaults.standard.object(forKey: "pencil.barrelRoll") as? Bool ?? true }
+        /// Roll, in radians, before a hover starts rotating (holding the Pencil wobbles a little).
+        private static let rollThreshold: CGFloat = 12 * .pi / 180
+        private var lastRoll: CGFloat?
+        private var rollTotal: CGFloat = 0
+        private var rollBase: CGFloat = 0
+        private var rollRotating = false
+        private var rollIdle: Task<Void, Never>?
+        private weak var rollHover: UIHoverGestureRecognizer?
+
+        @objc private func pencilRoll(_ recognizer: UIHoverGestureRecognizer) {
+            switch recognizer.state {
+            case .began:
+                lastRoll = recognizer.rollAngle; rollTotal = 0
+            case .changed:
+                let roll = recognizer.rollAngle
+                guard Self.barrelRollEnabled, let last = lastRoll else { lastRoll = roll; return }
+                // Unwrap across ±180°.
+                var step = roll - last
+                if step > .pi { step -= 2 * .pi } else if step < -.pi { step += 2 * .pi }
+                lastRoll = roll; rollTotal += step
+                if !rollRotating {
+                    guard abs(rollTotal) >= Self.rollThreshold, beginRollRotation() else { return }
+                    rollBase = rollTotal
+                }
+                guard var m = manipulation, m.kind == .rotate else { rollRotating = false; return }
+                // Rolling the barrel clockwise (seen from the tip) spins the part clockwise from above.
+                m.unsnappedAngle = Float(-(rollTotal - rollBase))
+                m.angle = m.unsnappedAngle
+                manipulation = snapped(m)
+                requestDraw()
+                // A pause in the roll applies it, as lifting a finger does.
+                rollIdle?.cancel()
+                rollIdle = Task { @MainActor [weak self] in
+                    do { try await Task.sleep(for: .milliseconds(700)) } catch { return }
+                    self?.finishRoll()
+                }
+            default:
+                finishRoll()
+                lastRoll = nil
+            }
+        }
+
+        /// The Spin Z knob's rotation, started by the Pencil instead of a drag.
+        private func beginRollRotation() -> Bool {
+            guard editable, !busy, pendingCommit == nil, manipulation == nil, !displayingPreview,
+                  mode == .select || mode == .rotate, !rotationSuspended,
+                  let selected, let instance = selectedCopy(for: selected), let object = objectsByID[selected],
+                  let bounds = instanceBounds[selected + "\u{1}" + instance.id], bounds.valid,
+                  let source = rotationSource,
+                  source.poses == Dictionary(uniqueKeysWithValues: rotationTargets.map { ($0.key, $0.context.pose) }),
+                  let center = StudioPrepareRotation.bounds(rotationTargets),
+                  let plans = StudioPrepareRotation.plans(rotationTargets, axis: 2, degrees: 0) else { return false }
+            liveGroup = isGroup && group.contains(selected) ? group : []
+            var m = Manipulation(kind: .rotate, objectID: selected, instanceID: instance.id,
+                                 instance: instance, dimensions: object.dimensions, bounds: bounds)
+            m.rotationSource = source
+            m.rotationAxis = 2
+            m.rotationTargets = rotationTargets
+            m.rotationMeshIDs = Set(rotationTargets.flatMap { meshIDs($0.objectID, $0.instanceID) })
+            m.rotationPlans = plans
+            m.grab = SIMD3<Float>(center.center)
+            manipulation = m
+            rollRotating = true
+            UISelectionFeedbackGenerator().selectionChanged()
+            StudioDiag.trace("pencil", "roll rotate begin targets=\(rotationTargets.count)")
+            return true
+        }
+
+        private func finishRoll() {
+            rollIdle?.cancel(); rollIdle = nil
+            guard rollRotating else { return }
+            rollRotating = false
+            let degrees = manipulation.map { Int(($0.angle * 180 / .pi).rounded()) } ?? 0
+            StudioDiag.trace("pencil", "roll rotate commit degrees=\(degrees)")
+            if manipulation?.kind == .rotate { commitManipulation() }
+            rollTotal = 0; rollBase = 0
+        }
+
         // MARK: Lay on face highlight
 
         /// Trackpad or mouse: the flat face under the pointer lights up.
@@ -4535,6 +4622,8 @@ struct StudioViewport: UIViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+            // LOCAL (PadSlice): the barrel-roll hover runs beside the brush ring and face highlight.
+            if gestureRecognizer === rollHover || otherGestureRecognizer === rollHover { return true }
             if gestureRecognizer === towerDragger || otherGestureRecognizer === towerDragger { return false }
             // Touch: two-finger orbit and pinch together. A trackpad pinch must
             // not also orbit, and scroll-zoom runs alone. Editing runs alone.

@@ -1062,7 +1062,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         let mine = device.flatMap(Self.printerKey).flatMap { jobs[$0] } ?? (device == nil ? mostUrgentJob : nil)
         if mine?.blocks == true { return "The last print from storage on this printer is still starting or needs checking." }
         if let lanPrinter {
-            if lanPrinter.fileTransfers.blockingRecord != nil { return "Finish or check the file transfer in the Print sheet first." }
+            if lanPrinter.fileTransfers.blockingRecord(forPrinter: StudioLANPrinter.printerKey(device)) != nil { return "Finish or check the file transfer in the Print sheet first." }
             if let issue = lanPrinter.recordIssue { return issue }
             if lanPrinter.watchingJob(for: device) != nil { return "The last print from the Print sheet is still starting on the printer. Wait until it reports printing." }
             if lanPrinter.blockingJob(for: device) != nil { return "Finish or check the last print in the Print sheet first." }

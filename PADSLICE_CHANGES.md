@@ -59,3 +59,5 @@ Focus: changes here are heavily focused on the Bambu Lab P1S and P2S with the AM
 - Merged Polyform Slicer 1.1.5 (124.81, tag `v1.1.5-beta.12481`). PadSlice's changes were kept; three files were combined by hand: the runtime link checks (any iOS 27.x SDK), the filament slot "printing" badge (single-nozzle wording), and Files printing (per-printer prints with 1.1.5's usage details).
 - Print sheet: a print's start is confirmed when the printer reports the 3MF's plate file under the print's name (a quick start could be missed and stay "not confirmed"). Each print records its printer, so a print still starting or needing a check blocks only that printer.
 - iPad: the arrow next to Device lists the printers to switch between, Add printer, and Printer connection, like the iPhone.
+- Print sheet "Send file only": a transfer still uploading or needing a check blocks only its own printer (one upload at a time overall).
+- iPad, Apple Pencil Pro: hover over Prepare with a part selected and roll the barrel to spin it around Z (snaps near 15°, applies after a pause). Settings › Apple Pencil › Rotate with barrel roll turns it off.
