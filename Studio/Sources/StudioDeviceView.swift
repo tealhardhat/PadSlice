@@ -3031,6 +3031,8 @@ private struct StudioStuckPrintsStorageObserver: ViewModifier {
 
 private struct StudioStuckPrintsCard: View {
     let lines: [String]
+    /// LOCAL (PadSlice): one tap clears every printer's records, so it asks first.
+    @State private var confirming = false
     @MainActor static func lines(storage: StudioStorageStore, lan: StudioLANPrinter?) -> [String] {
         var out: [String] = []
         for job in storage.blockingJobs { out.append("Files: " + job.fileName + " (" + job.headline.lowercased() + ")") }
@@ -3050,12 +3052,19 @@ private struct StudioStuckPrintsCard: View {
                     Text("• " + $0).studioFont(.caption).foregroundStyle(StudioColor.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Button("I checked the printer") {
-                    StudioStorageStore.shared.clearStuckPrintJobs()
-                    StudioLANPrinter.appInstance?.clearStuck()
-                }
+                Button("I checked the printer") { confirming = true }
                 .buttonStyle(.studioSecondary)
                 .accessibilityIdentifier("device.stuck.clear")
+                .confirmationDialog("Have you checked the printer?", isPresented: $confirming, titleVisibility: .visible) {
+                    Button("Clear waiting prints", role: .destructive) {
+                        StudioStorageStore.shared.clearStuckPrintJobs()
+                        StudioLANPrinter.appInstance?.clearStuck()
+                    }
+                    .accessibilityIdentifier("device.stuck.clear.confirm")
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Only continue after you've looked at the printer. This clears PadSlice's records for every printer, so new prints can start. Nothing on the printer changes.")
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
