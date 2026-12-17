@@ -463,6 +463,57 @@ final class StudioStorageZip {
 
 /// What Bambu Studio's storage tab shows for a model (PrinterFileSystem
 /// metadata): per-plate prediction, weight, filaments, printer model,
+/// LOCAL (PadSlice): plate previews of files in printer storage, kept between launches so
+/// the Files list shows them without downloading each file again. Keyed by a hash of the
+/// printer, path, size and date, so a changed or replaced file never shows an old picture.
+enum StudioStorageThumbnailCache {
+    static let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("PadSliceStorageThumbnails", isDirectory: true)
+    /// Files remembered; the oldest are dropped past this (a preview is ~50-200 KB).
+    static let limit = 300
+
+    static func key(printer: String, item: StudioStorageItem) -> String {
+        let raw = [printer, item.path.relativePath, item.size.map(String.init) ?? "-",
+                   item.modified.map { String(Int($0.timeIntervalSince1970)) } ?? "-"].joined(separator: "\u{1}")
+        return SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func save(_ info: StudioStorageModelInfo, key: String) {
+        let first = info.firstThumbnail
+        let plates = info.plates.compactMap { plate in plate.thumbnail.map { (plate.index, $0) } }
+        guard first != nil || !plates.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            let manager = FileManager.default
+            let folder = root.appendingPathComponent(key, isDirectory: true)
+            do {
+                try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+                if let first { try first.write(to: folder.appendingPathComponent("first.png"), options: .atomic) }
+                for (index, data) in plates { try data.write(to: folder.appendingPathComponent("plate_\(index).png"), options: .atomic) }
+            } catch {
+                StudioDiag.trace("storage.thumbs", "save failed: \(error.localizedDescription)")
+                return
+            }
+            prune(manager)
+        }
+    }
+
+    /// The plate's preview, else the file's first one.
+    static func load(key: String, plate: Int?) -> Data? {
+        let folder = root.appendingPathComponent(key, isDirectory: true)
+        if let plate, let data = try? Data(contentsOf: folder.appendingPathComponent("plate_\(plate).png")) { return data }
+        return try? Data(contentsOf: folder.appendingPathComponent("first.png"))
+    }
+
+    private static func prune(_ manager: FileManager) {
+        guard let folders = try? manager.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey]),
+              folders.count > limit else { return }
+        let dated = folders.map { url in
+            (url, (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+        }
+        for (url, _) in dated.sorted(by: { $0.1 < $1.1 }).prefix(folders.count - limit) { try? manager.removeItem(at: url) }
+    }
+}
+
 /// nozzles and thumbnail, read from Metadata/slice_info.config and
 /// Metadata/plate_N.png of the downloaded copy.
 struct StudioStorageModelInfo: Equatable, Sendable {
@@ -927,6 +978,8 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     private var transferTask: Task<Void, Never>?
     private var watchTasks: [UUID: Task<Void, Never>] = [:]
     private var images: [String: UIImage] = [:]
+    /// LOCAL (PadSlice): previews looked for on disk and not found (not looked for again).
+    private var missingImages: Set<String> = []
     /// The app's other print ledgers, from the page (StudioView's shared
     /// StudioLANPrinter and the paired controller). Without them the Print
     /// sheet's persisted ledger file is read instead.
@@ -1132,7 +1185,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
             // Another printer: its local copies say nothing about this one.
             printerKey = key
             for download in downloads.values { try? FileManager.default.removeItem(at: download.url.deletingLastPathComponent()) }
-            downloads = [:]; images = [:]
+            downloads = [:]; images = [:]; missingImages = []
         }
         return next
     }
@@ -1266,7 +1319,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     /// changed size or time, or vanished, is dropped: its plates describe a
     /// file that is no longer on the stick.
     private func store(_ items: [StudioStorageItem], in folder: PrinterStoragePath) {
-        listings[folder] = items; listedAt = Date()
+        listings[folder] = items; listedAt = Date(); missingImages = []
         for (path, download) in downloads where (path.parent ?? .root) == folder {
             guard let entry = items.first(where: { $0.path == path }), Self.sameIdentity(download, entry) else {
                 discardDownload(path); continue
@@ -1363,6 +1416,10 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         transfer = nil; transferTask = nil
         if let old = downloads[item.path], old.url != url { try? FileManager.default.removeItem(at: old.url.deletingLastPathComponent()) }
         images = images.filter { !$0.key.hasPrefix(item.path.relativePath + "#") }
+        missingImages = missingImages.filter { !$0.hasPrefix(item.path.relativePath + "#") }
+        if let info, let printer = printerKey {
+            StudioStorageThumbnailCache.save(info, key: StudioStorageThumbnailCache.key(printer: printer, item: item))
+        }
         downloads[item.path] = Download(url: url, info: info, problem: problem, size: item.size, modified: item.modified, sha256: sha256)
     }
 
@@ -1494,12 +1551,24 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     // MARK: Thumbnails
 
     func image(_ path: PrinterStoragePath, plate: Int? = nil) -> UIImage? {
-        guard let info = downloads[path]?.info else { return nil }
+        guard let info = downloads[path]?.info else { return savedImage(path, plate: plate) }
         let data = plate.flatMap { number in info.plates.first { $0.index == number }?.thumbnail } ?? info.firstThumbnail
         guard let data else { return nil }
         let key = path.relativePath + "#" + (plate.map(String.init) ?? "first")
         if let cached = images[key] { return cached }
         let image = UIImage(data: data)
+        images[key] = image
+        return image
+    }
+
+    /// LOCAL (PadSlice): a preview saved when this file was opened earlier (also after a restart).
+    private func savedImage(_ path: PrinterStoragePath, plate: Int?) -> UIImage? {
+        let key = path.relativePath + "#" + (plate.map(String.init) ?? "first")
+        if let cached = images[key] { return cached }
+        guard !missingImages.contains(key), let printer = printerKey,
+              let item = listings[path.parent ?? .root]?.first(where: { $0.path == path }), item.kind == .model else { return nil }
+        guard let data = StudioStorageThumbnailCache.load(key: StudioStorageThumbnailCache.key(printer: printer, item: item), plate: plate),
+              let image = UIImage(data: data) else { missingImages.insert(key); return nil }
         images[key] = image
         return image
     }

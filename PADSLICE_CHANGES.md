@@ -61,3 +61,4 @@ Focus: changes here are heavily focused on the Bambu Lab P1S and P2S with the AM
 - iPad: the arrow next to Device lists the printers to switch between, Add printer, and Printer connection, like the iPhone.
 - Print sheet "Send file only": a transfer still uploading or needing a check blocks only its own printer (one upload at a time overall).
 - iPad, Apple Pencil Pro: hover over Prepare with a part selected and roll the barrel to spin it around Z (snaps near 15°, applies after a pause). Settings › Apple Pencil › Rotate with barrel roll turns it off.
+- Files: plate previews of stored files are saved on the device when a file is opened, so they still show after the app restarts (keyed to printer, path, size and date; newest 300 files).
