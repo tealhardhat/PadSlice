@@ -191,6 +191,9 @@ struct StudioPencilSettingsSection: View {
 /// LOCAL (PadSlice): Settings > Files (iPad and iPhone).
 struct StudioFilesSettingsSection: View {
     @AppStorage("storage.autoLoadPreviews") private var autoLoad = false
+    @ObservedObject private var store = StudioStorageStore.shared
+    @State private var keptBytes: Int64 = 0
+    @State private var confirmRemove = false
     var body: some View {
         Section {
             Toggle(isOn: $autoLoad) {
@@ -203,6 +206,27 @@ struct StudioFilesSettingsSection: View {
                 } icon: { Image(systemName: "photo.on.rectangle") }
             }
             .accessibilityIdentifier("app.settings.files.autoPreviews")
+            // Files kept with "Keep on this device" in a file's details.
+            if !store.keptKeys.isEmpty {
+                LabeledContent {
+                    Button("Remove all", role: .destructive) { confirmRemove = true }
+                        .accessibilityIdentifier("app.settings.files.removeKept")
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(store.keptKeys.count == 1 ? "1 file kept on this device" : "\(store.keptKeys.count) files kept on this device")
+                            Text(ByteCountFormatter.string(fromByteCount: keptBytes, countStyle: .file))
+                                .font(.subheadline).foregroundStyle(StudioColor.textSecondary)
+                        }
+                    } icon: { Image(systemName: "arrow.down.circle") }
+                }
+                .task(id: store.keptKeys) { keptBytes = await Task.detached { StudioStorageKeptFiles.size() }.value }
+                .confirmationDialog("Remove all kept files?", isPresented: $confirmRemove, titleVisibility: .visible) {
+                    Button("Remove all", role: .destructive) { store.removeAllKept() }
+                } message: {
+                    Text("They stay on the printer. Opening one downloads it again.")
+                }
+            }
         } header: { StudioFormHeader("Files") }
     }
 }

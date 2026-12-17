@@ -514,6 +514,40 @@ enum StudioStorageThumbnailCache {
     }
 }
 
+/// LOCAL (PadSlice): files from printer storage the owner chose to keep on this device
+/// (the file details' "Keep on this device"). Same key as the previews: a file changed on
+/// the printer no longer matches its kept copy and is downloaded again.
+enum StudioStorageKeptFiles {
+    static let root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("PadSliceKeptFiles", isDirectory: true)
+
+    static func keys() -> Set<String> {
+        Set((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? [])
+    }
+    /// The kept copy for this key, if any.
+    static func file(key: String) -> URL? {
+        let folder = root.appendingPathComponent(key, isDirectory: true)
+        guard let name = (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.first(where: { !$0.hasPrefix(".") }) else { return nil }
+        return folder.appendingPathComponent(name)
+    }
+    static func keep(_ source: URL, name: String, key: String) throws {
+        let manager = FileManager.default
+        let folder = root.appendingPathComponent(key, isDirectory: true)
+        try? manager.removeItem(at: folder)
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        try manager.copyItem(at: source, to: folder.appendingPathComponent(name))
+    }
+    static func remove(key: String) { try? FileManager.default.removeItem(at: root.appendingPathComponent(key, isDirectory: true)) }
+    static func removeAll() { try? FileManager.default.removeItem(at: root) }
+    /// Total bytes kept.
+    static func size() -> Int64 {
+        guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        var total: Int64 = 0
+        for case let url as URL in walker { total += Int64((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
+        return total
+    }
+}
+
 /// nozzles and thumbnail, read from Metadata/slice_info.config and
 /// Metadata/plate_N.png of the downloaded copy.
 struct StudioStorageModelInfo: Equatable, Sendable {
@@ -978,6 +1012,8 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     private var transferTask: Task<Void, Never>?
     private var watchTasks: [UUID: Task<Void, Never>] = [:]
     private var images: [String: UIImage] = [:]
+    /// LOCAL (PadSlice): keys of the files kept on this device (StudioStorageKeptFiles).
+    @Published private(set) var keptKeys: Set<String> = StudioStorageKeptFiles.keys()
     /// LOCAL (PadSlice): previews looked for on disk and not found (not looked for again).
     private var missingImages: Set<String> = []
     /// The app's other print ledgers, from the page (StudioView's shared
@@ -1343,6 +1379,9 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     }
 
     private func discardDownload(_ path: PrinterStoragePath) {
+        if let item = listings[path.parent ?? .root]?.first(where: { $0.path == path }), let key = keptKey(item), keptKeys.contains(key) {
+            StudioStorageKeptFiles.remove(key: key); keptKeys.remove(key)
+        }
         if let local = downloads.removeValue(forKey: path) { try? FileManager.default.removeItem(at: local.url.deletingLastPathComponent()) }
         images = images.filter { !$0.key.hasPrefix(path.relativePath + "#") }
     }
@@ -1378,6 +1417,10 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
             notice = Notice(text: StudioStorageText.tooLargeText, isError: true); return
         }
         guard let browser = currentBrowser(device) else { notice = Notice(text: StudioStorageCommand.unavailableText, isError: true); return }
+        // LOCAL (PadSlice): a file kept on this device opens without downloading it again.
+        if let key = keptKey(item), keptKeys.contains(key), let kept = StudioStorageKeptFiles.file(key: key) {
+            openKept(item, kept: kept); return
+        }
         let directory = downloadsRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
@@ -1642,6 +1685,63 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         }
     }
 
+    // MARK: Kept files (LOCAL PadSlice)
+
+    private func keptKey(_ item: StudioStorageItem) -> String? {
+        printerKey.map { StudioStorageThumbnailCache.key(printer: $0, item: item) }
+    }
+    /// This file has a kept copy matching the listing.
+    func isKept(_ item: StudioStorageItem) -> Bool { keptKey(item).map(keptKeys.contains) ?? false }
+
+    /// Keeps the downloaded copy on this device, or removes the kept copy.
+    func setKept(_ item: StudioStorageItem, _ keep: Bool) {
+        guard let key = keptKey(item) else { return }
+        if !keep {
+            StudioStorageKeptFiles.remove(key: key); keptKeys.remove(key)
+            StudioDiag.trace("storage.kept", "removed \(item.name)")
+            return
+        }
+        guard let copy = downloads[item.path]?.url else { return }
+        do {
+            try StudioStorageKeptFiles.keep(copy, name: item.name, key: key)
+            keptKeys.insert(key)
+            StudioDiag.trace("storage.kept", "kept \(item.name)")
+        } catch {
+            notice = Notice(text: "PadSlice couldn't keep this file on the device.", isError: true)
+            StudioDiag.trace("storage.kept", "keep failed \(item.name): \(error.localizedDescription)")
+        }
+    }
+
+    func removeAllKept() { StudioStorageKeptFiles.removeAll(); keptKeys = [] }
+
+    /// Opens the kept copy as if it had just been downloaded (no printer transfer).
+    private func openKept(_ item: StudioStorageItem, kept: URL) {
+        let directory = downloadsRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        notice = nil
+        transfer = Transfer(path: item.path, received: 0, total: item.size)
+        StudioDiag.trace("storage.kept", "opened kept \(item.name)")
+        transferTask = Task { [weak self] in
+            do {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                let local = directory.appendingPathComponent(item.name)
+                try FileManager.default.copyItem(at: kept, to: local)
+                let digest = try await Task.detached(priority: .userInitiated) { try StudioStorageStore.sha256(of: local) }.value
+                var info: StudioStorageModelInfo?, problem: String?
+                if item.kind == .model {
+                    do { info = try await Task.detached(priority: .userInitiated) { try StudioStorageModelInfo.read(url: local) }.value }
+                    catch { problem = "This file couldn't be read as a 3MF project, so its plates aren't shown." }
+                }
+                self?.downloaded(item, url: local, info: info, problem: problem, sha256: digest)
+            } catch {
+                // An unreadable kept copy is dropped; the next open downloads the file.
+                try? FileManager.default.removeItem(at: directory)
+                if let self, let key = self.keptKey(item) { StudioStorageKeptFiles.remove(key: key); self.keptKeys.remove(key) }
+                self?.downloadFailed(item, error: error)
+            }
+        }
+    }
+
     /// LOCAL (PadSlice): a preview saved when this file was opened earlier (also after a restart).
     private func savedImage(_ path: PrinterStoragePath, plate: Int?) -> UIImage? {
         let key = path.relativePath + "#" + (plate.map(String.init) ?? "first")
@@ -1760,6 +1860,8 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     }
 
     static let changedText = "The file on printer storage changed since it was downloaded. Download it again to review it."
+    /// LOCAL (PadSlice): files larger than this skip the second download before Print.
+    static let fullCheckByteLimit: Int64 = 5_000_000
 
     /// Whether the reviewed copy can still stand for the file on the stick.
     private func fileProblem(_ path: PrinterStoragePath) -> String? {
@@ -1785,6 +1887,12 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
             let items = try await browser.list(folder)
             store(items, in: folder)
             guard downloads[path] == reviewed else { return Self.changedText }
+            // LOCAL (PadSlice, owner's choice): over 5 MB, the fresh listing's name, size and
+            // date stand for the file; it isn't downloaded a second time to compare SHA-256.
+            if let size = reviewed.size, size > Self.fullCheckByteLimit {
+                StudioDiag.trace("storage.verify", "listing only (\(size) bytes > \(Self.fullCheckByteLimit)) \(path.name ?? "")")
+                return nil
+            }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let copy = directory.appendingPathComponent("check.part")
             let report: @Sendable (Int64, Int64?) -> Void = { [weak self] received, total in
@@ -2741,10 +2849,17 @@ struct StudioStoragePage: View {
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2).truncationMode(.middle)
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text([StudioStorageText.date(item.modified), StudioStorageText.size(item.size)].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(labelFont).foregroundStyle(StudioColor.textSecondary)
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 6) {
+                        // LOCAL (PadSlice): kept on this device.
+                        if store.isKept(item) {
+                            Image(systemName: "arrow.down.circle.fill").foregroundStyle(StudioColor.textSecondary)
+                                .accessibilityLabel("Kept on this device")
+                        }
+                        Text([StudioStorageText.date(item.modified), StudioStorageText.size(item.size)].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(labelFont).foregroundStyle(StudioColor.textSecondary)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     if let info = store.downloads[item.path]?.info, !info.plates.isEmpty {
                         StudioStorageModelSummary(info: info, font: labelFont, wraps: phoneAccessibilityLayout)
                     }
@@ -2944,6 +3059,7 @@ private struct StudioStorageDetailSheet: View {
                     preview
                     if isPhoneModel { printSection }
                     facts
+                    if download != nil, item.kind == .model { keepToggle }
                     actions
                     if !compact, let job = store.printJob, job.path == item.path {
                         VStack(alignment: .leading, spacing: 4) {
@@ -3131,6 +3247,21 @@ private struct StudioStorageDetailSheet: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("storage.detail.fact." + label)
+    }
+
+    /// LOCAL (PadSlice): keep this file so it opens without downloading again.
+    private var keepToggle: some View {
+        Toggle(isOn: Binding(get: { store.isKept(item) }, set: { store.setKept(item, $0) })) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Keep on this device").font(.subheadline.weight(.semibold))
+                Text("Opens without downloading again, even after restarting the app. Turn off to delete the copy.")
+                    .font(labelFont).foregroundStyle(StudioColor.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .background(StudioColor.raised, in: RoundedRectangle(cornerRadius: StudioRadius.field, style: .continuous))
+        .accessibilityIdentifier("storage.detail.keep")
     }
 
     private var downloadButton: some View {
