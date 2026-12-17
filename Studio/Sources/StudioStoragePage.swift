@@ -1149,7 +1149,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
             storageMatchesPrinter: matches,
             macAPIAvailable: controller?.remotePrintAPI != nil))
     }
-    var isBusy: Bool { listTask != nil || transfer != nil || deleting != nil || verifying != nil }
+    var isBusy: Bool { listTask != nil || transfer != nil || deleting != nil || verifying != nil || previewTask != nil }
     var isListing: Bool { listTask != nil }
     /// Why storage actions wait right now (nil exactly when `isBusy` is false).
     var busyReason: String? {
@@ -1157,6 +1157,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         if transfer != nil { return "Wait for the current transfer to finish." }
         if deleting != nil { return "Wait for the file to finish deleting." }
         if verifying != nil { return "Wait for the file check to finish." }
+        if previewTask != nil { return "Previews are loading. Tap Stop to use files now." }
         return nil
     }
     static let listingReason = "Wait for the file list to finish loading."
@@ -1185,7 +1186,8 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
             // Another printer: its local copies say nothing about this one.
             printerKey = key
             for download in downloads.values { try? FileManager.default.removeItem(at: download.url.deletingLastPathComponent()) }
-            downloads = [:]; images = [:]; missingImages = []
+            stopLoadingPreviews()
+            downloads = [:]; images = [:]; missingImages = []; previewTried = []
         }
         return next
     }
@@ -1197,6 +1199,7 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
 
     func disappeared() {
         visible = false
+        stopLoadingPreviews()
         // Bambu stops the session when the page is hidden; downloads finish.
         invalidateListing()
     }
@@ -1362,6 +1365,12 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
     // MARK: Download
 
     func download(_ tapped: StudioStorageItem, device: StudioDeviceStore) {
+        // LOCAL (PadSlice): the file you tapped comes before background previews.
+        if let running = previewTask {
+            stopLoadingPreviews()
+            Task { [weak self] in await running.value; self?.download(tapped, device: device) }
+            return
+        }
         // The entry as listed now (a detail sheet may hold an older one).
         let item = listings[tapped.path.parent ?? .root]?.first { $0.path == tapped.path } ?? tapped
         guard item.kind != .folder, !isBusy else { return }
@@ -1559,6 +1568,78 @@ struct StudioStoragePrintJob: Equatable, Identifiable {
         let image = UIImage(data: data)
         images[key] = image
         return image
+    }
+
+    // MARK: Loading previews (LOCAL PadSlice)
+
+    struct PreviewProgress: Equatable { var done: Int; let total: Int }
+    /// Files bigger than this are left for a tap: the whole 3MF is read for its picture.
+    static let previewByteLimit: Int64 = 30 << 20
+    /// Settings: load missing previews whenever a folder is listed.
+    static var autoLoadPreviews: Bool { UserDefaults.standard.bool(forKey: "storage.autoLoadPreviews") }
+    @Published private(set) var previewProgress: PreviewProgress?
+    private var previewTask: Task<Void, Never>?
+    /// Files already tried this session (some 3MFs carry no picture).
+    private var previewTried: Set<String> = []
+
+    /// Model files in the shown folder with no preview yet.
+    func filesWithoutPreview() -> [StudioStorageItem] {
+        guard tab == .models, printerKey != nil else { return [] }
+        return (listings[currentFolder] ?? []).filter { item in
+            item.kind == .model && (item.size ?? 0) <= Self.previewByteLimit &&
+                !previewTried.contains(item.path.relativePath) && image(item.path) == nil
+        }
+    }
+
+    /// Downloads each file without a preview, one at a time, saves its pictures and
+    /// deletes the copy. Stops for anything else that uses the printer.
+    func loadPreviews(_ device: StudioDeviceStore) {
+        guard previewTask == nil, !isBusy, visible, let browser = currentBrowser(device), let printer = printerKey else { return }
+        let items = filesWithoutPreview()
+        guard !items.isEmpty else { return }
+        previewProgress = PreviewProgress(done: 0, total: items.count)
+        StudioDiag.trace("storage.thumbs", "load start files=\(items.count)")
+        previewTask = Task { [weak self] in
+            var loaded = 0
+            for item in items {
+                guard let self, !Task.isCancelled, self.previewMayContinue(printer: printer) else { break }
+                if await self.loadPreview(item, browser: browser, printer: printer) { loaded += 1 }
+                self.previewProgress?.done += 1
+            }
+            StudioDiag.trace("storage.thumbs", "load end loaded=\(loaded) of \(items.count)")
+            self?.previewTask = nil
+            self?.previewProgress = nil
+        }
+    }
+
+    func stopLoadingPreviews() { previewTask?.cancel() }
+
+    private func previewMayContinue(printer: String) -> Bool {
+        printerKey == printer && visible && transfer == nil && deleting == nil && verifying == nil && listTask == nil &&
+            lanPrinter?.isSending != true && lanPrinter?.fileTransfers.isSending != true
+    }
+
+    private func loadPreview(_ item: StudioStorageItem, browser: any StudioStorageBrowsing, printer: String) async -> Bool {
+        previewTried.insert(item.path.relativePath)
+        let directory = downloadsRoot.appendingPathComponent("preview-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            let local = directory.appendingPathComponent("preview.3mf")
+            _ = try await browser.download(item.path, to: local, maximumBytes: Self.previewByteLimit, progress: { _, _ in })
+            let info = try await Task.detached(priority: .utility) { try StudioStorageModelInfo.read(url: local) }.value
+            guard let first = info.firstThumbnail, let picture = UIImage(data: first) else { return false }
+            StudioStorageThumbnailCache.save(info, key: StudioStorageThumbnailCache.key(printer: printer, item: item))
+            let key = item.path.relativePath + "#first"
+            missingImages.remove(key)
+            images[key] = picture
+            objectWillChange.send()
+            return true
+        } catch {
+            StudioDiag.trace("storage.thumbs", "load failed \(item.name): \(error.localizedDescription)")
+            return false
+        }
     }
 
     /// LOCAL (PadSlice): a preview saved when this file was opened earlier (also after a restart).
@@ -2279,6 +2360,10 @@ struct StudioStoragePage: View {
         .onChange(of: device.endpoint, initial: true) { store.focus(device) }
         .onChange(of: requestedTab.wrappedValue) { openRequestedTab() }
         .onChange(of: store.isBusy) { _, busy in if !busy { openRequestedTab() } }
+        // LOCAL (PadSlice): Settings > Files > Load previews automatically.
+        .onChange(of: store.listedAt) { _, listed in
+            if listed != nil, !displayOnly, StudioStorageStore.autoLoadPreviews { store.loadPreviews(device) }
+        }
         .onDisappear { requestedTab.wrappedValue = nil; store.disappeared() }
         .onChange(of: selectionScope) { clearSelection(); pendingDelete = nil }
         .onChange(of: displayOnly) { _, retained in
@@ -2510,6 +2595,34 @@ struct StudioStoragePage: View {
                     .lineLimit(1).truncationMode(.middle)
                     .accessibilityIdentifier("storage.path")
             }
+            }
+            if store.tab == .models { previewRow }
+        }
+    }
+
+    /// LOCAL (PadSlice): load previews for files never opened, or show that loading.
+    @ViewBuilder private var previewRow: some View {
+        if let progress = store.previewProgress {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Loading previews \(min(progress.done + 1, progress.total)) of \(progress.total)…")
+                    .font(labelFont).foregroundStyle(StudioColor.textSecondary)
+                Spacer(minLength: 0)
+                Button("Stop") { store.stopLoadingPreviews() }
+                    .buttonStyle(.studioQuiet)
+                    .accessibilityIdentifier("storage.previews.stop")
+            }
+            .accessibilityElement(children: .contain).accessibilityIdentifier("storage.previews.progress")
+        } else if !displayOnly, !store.isBusy, case let missing = store.filesWithoutPreview().count, missing > 0 {
+            HStack(spacing: 8) {
+                Image(systemName: "photo.on.rectangle").foregroundStyle(StudioColor.textSecondary)
+                Text(missing == 1 ? "1 file has no preview" : "\(missing) files have no preview")
+                    .font(labelFont).foregroundStyle(StudioColor.textSecondary)
+                Spacer(minLength: 0)
+                Button("Load previews") { store.loadPreviews(device) }
+                    .buttonStyle(.studioSecondary)
+                    .studioHelp("Download each file once to save its picture. The copies are deleted afterwards.")
+                    .accessibilityIdentifier("storage.previews.load")
             }
         }
     }

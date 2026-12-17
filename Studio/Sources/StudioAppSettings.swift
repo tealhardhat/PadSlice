@@ -217,6 +217,7 @@ struct StudioAppSettings: View {
                     StudioCompanionDownloadLink()
                 } header: { StudioFormHeader("Printers") }
                 StudioPencilSettingsSection()
+                StudioFilesSettingsSection()
                 StudioDiagnosticsSection()
                 Section {
                     Toggle("New Device screen", isOn: $newDeviceScreen)

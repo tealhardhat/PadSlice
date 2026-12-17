@@ -187,3 +187,22 @@ struct StudioPencilSettingsSection: View {
         } header: { StudioFormHeader("Apple Pencil") }
     }
 }
+
+/// LOCAL (PadSlice): Settings > Files (iPad and iPhone).
+struct StudioFilesSettingsSection: View {
+    @AppStorage("storage.autoLoadPreviews") private var autoLoad = false
+    var body: some View {
+        Section {
+            Toggle(isOn: $autoLoad) {
+                Label {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Load previews automatically")
+                        Text("Files downloads each file without a preview once, saves its picture, then deletes the copy. Stops when you open a file or print.")
+                            .font(.subheadline).foregroundStyle(StudioColor.textSecondary)
+                    }
+                } icon: { Image(systemName: "photo.on.rectangle") }
+            }
+            .accessibilityIdentifier("app.settings.files.autoPreviews")
+        } header: { StudioFormHeader("Files") }
+    }
+}
