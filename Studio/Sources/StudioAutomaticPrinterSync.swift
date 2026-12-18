@@ -40,6 +40,8 @@ import Foundation
     private var deferred = false
     private var requested = false
     private var pendingRestore: Restore?
+    /// LOCAL (PadSlice): when the pending tap was made (system uptime); it waits up to 60 s.
+    private var pendingRestoreUptime: TimeInterval = 0
     // Undo retires live slot evidence. Match the project, report, material
     // identities and routing exactly. The planner checks colors per row,
     // so a new swatch edit cannot discard protection for the whole palette.
@@ -145,6 +147,8 @@ import Foundation
     @discardableResult func syncNow(for device: StudioDeviceStore) -> Bool {
         guard self.device === device, let model, let handled, canSyncNow else { return false }
         pendingRestore = Restore(input: handled.input, gate: gate, revision: model.profileRevision)
+        pendingRestoreUptime = ProcessInfo.processInfo.systemUptime
+        tapTrace("tapped Sync to \(handled.input.inventory.hardware.model)")
         publish(.syncing)
         request()
         return true
@@ -154,6 +158,39 @@ import Foundation
     @Published private(set) var manualSyncNote: String?
     @Published private(set) var manualSyncRunning = false
 
+    /// LOCAL (PadSlice): a Sync tap found filaments the printer can't use. The sidebar asks
+    /// whether to replace them (Bambu Studio's rule) before anything changes.
+    struct FilamentSwapQuestion: Equatable {
+        let printer: String
+        let swaps: [StudioPrinterSyncAction.FilamentSwap]
+    }
+    @Published private(set) var filamentSwapQuestion: FilamentSwapQuestion?
+    private var swapRestore: Restore?
+    private var approvedSwaps: [StudioPrinterSyncAction.FilamentSwap]?
+
+    func confirmFilamentSwaps() {
+        guard let question = filamentSwapQuestion, let restore = swapRestore else { return }
+        filamentSwapQuestion = nil
+        swapRestore = nil
+        approvedSwaps = question.swaps
+        pendingRestore = restore
+        pendingRestoreUptime = ProcessInfo.processInfo.systemUptime
+        manualSyncNote = nil
+        tapTrace("replacements approved: \(question.swaps.map { "\($0.row + 1): \($0.from) -> \($0.to)" })")
+        publish(.syncing)
+        request()
+    }
+
+    func cancelFilamentSwaps() {
+        guard filamentSwapQuestion != nil else { return }
+        filamentSwapQuestion = nil
+        swapRestore = nil
+        approvedSwaps = nil
+        manualSyncNote = "Nothing changed. The project keeps its printer and filaments."
+        tapTrace("replacements cancelled")
+        publish(handled?.state ?? .waiting)
+    }
+
     /// LOCAL (PadSlice): the always-shown Sync printer button in Prepare. On the local
     /// network it first asks the printer for a full report (the print-review read, 10 s
     /// cooldown), waits up to 8 s for its nozzles and AMS, then re-applies the printer,
@@ -162,6 +199,7 @@ import Foundation
     func syncFromPrinter(for device: StudioDeviceStore) async {
         guard self.device === device, let model, !manualSyncRunning else { return }
         manualSyncRunning = true; manualSyncNote = nil
+        filamentSwapQuestion = nil; swapRestore = nil; approvedSwaps = nil
         defer { manualSyncRunning = false }
         publish(.syncing)
         if let session = device.directPrintReadSession {
@@ -188,7 +226,13 @@ import Foundation
         }
         StudioDiag.trace("printerSync.manual", "syncing model=\(inventory.hardware.model) spools=\(inventory.spools == nil ? "none" : "yes")")
         pendingRestore = Restore(input: Input(owner: owner, inventory: inventory), gate: gate, revision: model.profileRevision)
+        pendingRestoreUptime = ProcessInfo.processInfo.systemUptime
         request()
+    }
+
+    /// LOCAL (PadSlice) diagnostics: what became of a Sync tap after the printer was read.
+    private func tapTrace(_ text: String) {
+        StudioDiag.trace("printerSync.apply", text)
     }
 
     // Reuse the existing grouping expiry tick. This does not poll the printer.
@@ -234,15 +278,38 @@ import Foundation
     private func reconcile() async {
         // Consume even when grouping, review or freshness prevents this pass.
         // A later automatic wake must never replay a tap in a new context.
-        let restore = pendingRestore
-        pendingRestore = nil
+        // LOCAL (PadSlice): a tap is no longer consumed by a pass that only waits for the
+        // project to be ready. It is kept (up to 60 s) and used by the first pass that
+        // reaches the apply step. It still never applies in a new context: `restoring`
+        // below requires the same owner, gate, revision and printer hardware.
+        var restore = pendingRestore
+        if restore != nil, ProcessInfo.processInfo.systemUptime - pendingRestoreUptime > 60 {
+            tapTrace("expired: the project wasn't ready within 60 s")
+            manualSyncNote = "The project wasn't ready to sync. Tap Sync again."
+            pendingRestore = nil
+            restore = nil
+        }
         deferred = false
-        guard let model, let device, let start = owner(model, device), !Task.isCancelled else { return }
+        guard let model, let device, let start = owner(model, device), !Task.isCancelled else {
+            if restore != nil {
+                tapTrace("dropped: the printer or project changed before it could sync")
+                if pendingRestore == restore { pendingRestore = nil }
+            }
+            return
+        }
         guard model.initialized, device.statusIsFresh else {
+            if restore != nil {
+                tapTrace("waiting: initialized=\(model.initialized) statusFresh=\(device.statusIsFresh)")
+                deferred = true
+            }
             publish(.waiting)
             return
         }
         guard !reviewBlocked, model.canAutomaticallySyncPrinter else {
+            if restore != nil {
+                tapTrace("waiting: reviewBlocked=\(reviewBlocked) project=\(model.automaticPrinterSyncWaitReasons)")
+                manualSyncNote = "Waiting for the project to be ready. It will sync then."
+            }
             deferred = true
             publish(.paused("Printer settings will sync when the project is ready."))
             return
@@ -250,23 +317,48 @@ import Foundation
         let startedAt = gate
         guard await model.waitForPrinterGrouping(device: device),
               owner(model, device) == start, gate == startedAt, !reviewBlocked, model.canAutomaticallySyncPrinter else {
+            if restore != nil {
+                tapTrace("waiting: grouping or project changed (gateMoved=\(gate != startedAt) " +
+                         "project=\(model.automaticPrinterSyncWaitReasons))")
+            }
             deferred = true
             return
         }
+        // The tap is used from here on; a newer tap stays pending.
+        if restore != nil, pendingRestore == restore { pendingRestore = nil }
         let input: Input
         do {
             input = Input(owner: start, inventory: try StudioPrinterSyncAction.automaticInventory(model: model, device: device))
         } catch StudioPrinterSyncError.needsConnection, StudioPrinterSyncError.waitingForStatus, StudioPrinterSyncError.stale {
+            if restore != nil {
+                tapTrace("not applied: no current printer report")
+                manualSyncNote = "The printer didn't send a current report. Check that it's connected, then try again."
+            }
             publish(.waiting)
             return
         } catch {
+            if restore != nil {
+                tapTrace("not applied: \(error.localizedDescription)")
+                manualSyncNote = error.localizedDescription
+            }
             publish(.blocked(error.localizedDescription))
             return
         }
         // Successful decisions and explicit choices ignore project revisions
         // and receipt timestamps. A blocked comparison may become safe if a
         // conflicting custom setting was reset while the report stayed valid.
-        let restoring = restore == Restore(input: input, gate: startedAt, revision: model.profileRevision)
+        // LOCAL (PadSlice): a tap asks for the printer's current state, so a newer report
+        // (AMS remain, temperatures) of the same printer hardware still counts as that tap.
+        let restoring = restore.map {
+            $0.input.owner == input.owner && $0.input.inventory.hardware == input.inventory.hardware &&
+                $0.gate == startedAt && $0.revision == model.profileRevision
+        } ?? false
+        if let restore, !restoring {
+            tapTrace("not applied: context changed since the tap (owner=\(restore.input.owner == input.owner) " +
+                     "hardware=\(restore.input.inventory.hardware == input.inventory.hardware) gate=\(restore.gate == startedAt) " +
+                     "revision=\(restore.revision == model.profileRevision))")
+            manualSyncNote = "The project or printer changed. Tap Sync again."
+        }
         if !restoring, let handled, handled.input.owner == input.owner {
             if handled.input == input && !conflictMayHaveCleared {
                 publish(handled.state)
@@ -292,27 +384,52 @@ import Foundation
         let previous = restorePalette.flatMap {
             restoring && $0.input == input && $0.selection == selection ? $0.origin : nil
         }
+        let swapsForThisPass = restoring ? approvedSwaps : nil
+        if restoring { approvedSwaps = nil }
         let result = await Self.$applying.withValue(true) {
             await StudioPrinterSyncAction.automatic(model: model, device: device, restoring: restoring,
-                                                     restoreOrigin: previous, isCurrent: current)
+                                                     restoreOrigin: previous, approvedSwaps: swapsForThisPass, isCurrent: current)
         }
+        if restoring { tapTrace("applied to \(input.inventory.hardware.model): \(result)") }
         guard owner(model, device) == start else { request(); return }
         let final: State
         switch result {
         case .synced(let message), .unchanged(let message):
             final = .synced(message)
+            if restoring {
+                manualSyncNote = swapsForThisPass.map { swaps in
+                    "Replaced " + swaps.map { "filament \($0.row + 1) with \($0.to)" }.joined(separator: ", ") + "."
+                }
+            }
+        case .confirmFilaments(let printer, let swaps):
+            // LOCAL (PadSlice): ask first. The answer re-runs this tap with the approved list.
+            swapRestore = Restore(input: input, gate: startedAt, revision: model.profileRevision)
+            filamentSwapQuestion = .init(printer: printer, swaps: swaps)
+            manualSyncNote = nil
+            publish(handled?.state ?? .waiting)
+            return
         case .needsConnection:
+            if restoring { manualSyncNote = "The printer didn't send a current report. Check that it's connected, then try again." }
             publish(.waiting)
             return
         case .failed(let message):
             guard current() else {
+                // LOCAL (PadSlice): the project or report moved mid-apply. Keep the tap
+                // (same time limit) so the retry still applies it.
+                if restoring, pendingRestore == nil {
+                    pendingRestore = Restore(input: input, gate: startedAt, revision: model.profileRevision)
+                    approvedSwaps = swapsForThisPass
+                    tapTrace("retrying: the project or report changed while syncing")
+                }
                 deferred = true
                 request()
                 return
             }
             final = .blocked(message)
+            if restoring { manualSyncNote = message }
         case .chooseNozzle:
             final = .blocked("This printer hasn’t reported a compatible nozzle setup.")
+            if restoring { manualSyncNote = "This printer hasn’t reported a compatible nozzle setup." }
         }
         guard gate == startedAt || handled?.input != input else { request(); return }
         if restoring, case .synced = result, let origin = model.automaticPrinterOrigin {

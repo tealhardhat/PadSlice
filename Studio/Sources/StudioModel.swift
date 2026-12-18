@@ -5820,6 +5820,26 @@ private enum StudioRecoveryProject {
         return lane.running == nil || (lane.ownedByCurrentTask && lane.running?.kind == .edit)
     }
 
+    /// LOCAL (PadSlice) diagnostics: which conditions keep canAutomaticallySyncPrinter false.
+    var automaticPrinterSyncWaitReasons: String {
+        var reasons: [String] = []
+        if !initialized { reasons.append("not initialized") }
+        if busy { reasons.append("replacing project") }
+        if slicing { reasons.append("slicing") }
+        if preparingPackage { reasons.append("preparing package") }
+        if previewHasPendingEdits { reasons.append("pending settings edits") }
+        if needsDocumentRefresh { reasons.append("document refresh") }
+        if settingsRefreshPending { reasons.append("settings refresh") }
+        if openCommitUnresolved { reasons.append("open commit unresolved") }
+        if importingForPrinterSync != 0 { reasons.append("importing presets") }
+        if importQuestion != nil { reasons.append("import question open") }
+        if importStopLabel != nil { reasons.append("import running") }
+        if gcodeViewer != nil { reasons.append("G-code viewer open") }
+        if !lane.waitingKinds.isEmpty { reasons.append("queued \(lane.waitingKinds)") }
+        if let running = lane.running { reasons.append("running \(running.kind)") }
+        return reasons.isEmpty ? "none" : reasons.joined(separator: ", ")
+    }
+
     // The workspace binds this once; no sidebar lifetime controls safety.
     private weak var groupingDevice: StudioDeviceStore?
     private var groupingBinding: UInt64 = 0

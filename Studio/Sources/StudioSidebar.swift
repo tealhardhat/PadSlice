@@ -1283,7 +1283,30 @@ struct StudioSidebar: View {
                     }
                 }
                 .padding(.horizontal, StudioSidebar.inset).padding(.bottom, StudioSpace.x8)
+                // LOCAL (PadSlice): Bambu Studio replaces filaments the new printer can't use;
+                // PadSlice asks first and lists each replacement.
+                .alert(swapTitle, isPresented: Binding(get: { sync.filamentSwapQuestion != nil },
+                                                       set: { if !$0 { sync.cancelFilamentSwaps() } })) {
+                    Button("Replace and sync") { sync.confirmFilamentSwaps() }
+                    Button("Cancel", role: .cancel) { sync.cancelFilamentSwaps() }
+                } message: {
+                    Text(swapMessage)
+                }
             }
+        }
+
+        private var swapTitle: String {
+            let name = sync.filamentSwapQuestion.map { StudioSidebar.shortPrinterName($0.printer) } ?? "printer"
+            return "Replace filaments for the \(name)?"
+        }
+
+        private var swapMessage: String {
+            guard let question = sync.filamentSwapQuestion else { return "" }
+            let name = StudioSidebar.shortPrinterName(question.printer)
+            let rows = question.swaps.map { "Filament \($0.row + 1): \($0.from) → \($0.to)" }.joined(separator: "\n")
+            let one = question.swaps.count == 1
+            return (one ? "This filament isn't" : "These filaments aren't") + " compatible with the \(name) and will be replaced:\n\n" +
+                rows + "\n\nYour saved presets aren't changed."
         }
     }
 

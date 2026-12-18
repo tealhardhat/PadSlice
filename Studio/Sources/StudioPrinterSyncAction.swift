@@ -55,6 +55,50 @@ enum StudioPrinterSyncAction {
         /// A real choice: the reported nozzle sizes don't pick one preset.
         case chooseNozzle(NozzleChoice)
         case failed(String)
+        /// LOCAL (PadSlice): a Sync tap found filaments the new printer can't use. Ask
+        /// before replacing them (Bambu Studio replaces them when the printer changes).
+        case confirmFilaments(printer: String, swaps: [FilamentSwap])
+    }
+
+    /// LOCAL (PadSlice): one project filament the new printer can't use, and its replacement.
+    struct FilamentSwap: Equatable, Sendable {
+        let row: Int
+        let from: String
+        let to: String
+        /// The same filament made for the new printer (matching alias): replaced without asking.
+        var sameFilament = false
+    }
+
+    /// LOCAL (PadSlice): Bambu Studio's rule for an incompatible filament when the printer
+    /// changes (PresetBundle::update_compatible, PreferedFilamentProfileMatch): the same
+    /// filament for the new printer (alias) wins; otherwise the printer's default filament
+    /// for that slot, a visible (system) preset, and above all the same filament type.
+    static func filamentSwaps(current: ProfileSelection, printer: StudioPreset,
+                              previous: ProfileCatalogState, choices: ProfileCatalogState) -> [FilamentSwap] {
+        let usable = choices.filaments.filter(\.compatible)
+        var swaps: [FilamentSwap] = []
+        for (row, name) in current.filaments.enumerated() where !usable.contains(where: { $0.name == name }) {
+            let source = previous.filaments.first { $0.name == name } ?? choices.filaments.first { $0.name == name }
+            let type = source?.filamentType ?? ""
+            let preferred = printer.defaultFilaments.indices.contains(row) ? printer.defaultFilaments[row] : printer.defaultFilaments.first
+            var best: (name: String, score: Int)?
+            var sameFilament = false
+            for candidate in usable {
+                let score: Int
+                if let alias = source?.alias, !alias.isEmpty, alias == candidate.alias {
+                    score = Int.max
+                    // A saved custom preset is always asked about; it may carry tuning.
+                    if score > (best?.score ?? 0) { sameFilament = source?.origin == .system }
+                } else {
+                    let base = 1 + (candidate.name == preferred ? 1 : 0) + (candidate.origin == .system ? 1 : 0)
+                    let sameType = !type.isEmpty && type.caseInsensitiveCompare(candidate.filamentType) == .orderedSame
+                    score = sameType ? base * 10 : base
+                }
+                if score > (best?.score ?? 0) { best = (candidate.name, score) }
+            }
+            if let best { swaps.append(.init(row: row, from: name, to: best.name, sameFilament: sameFilament)) }
+        }
+        return swaps
     }
 
     static let connectText = "Connect to your printer to sync."
@@ -509,7 +553,7 @@ extension StudioPrinterSyncAction {
     }
 
     @MainActor static func automatic(model: StudioModel, device: StudioDeviceStore, restoring: Bool = false,
-                                     restoreOrigin: AutomaticOrigin? = nil,
+                                     restoreOrigin: AutomaticOrigin? = nil, approvedSwaps: [FilamentSwap]? = nil,
                                      isCurrent: @escaping () -> Bool) async -> Outcome {
         do {
             guard isCurrent(), !Task.isCancelled else { throw StudioPrinterSyncError.changed }
@@ -560,9 +604,18 @@ extension StudioPrinterSyncAction {
                     choices = updated
                     try verify()
                 }
+                // LOCAL (PadSlice): only a Sync tap replaces filaments the printer can't use,
+                // and only after the user agreed to exactly these replacements.
+                var target = current
+                let swaps = restoring ? filamentSwaps(current: current, printer: printer, previous: catalog, choices: choices) : []
+                let asked = swaps.filter { !$0.sameFilament }
+                if !asked.isEmpty, approvedSwaps != asked {
+                    return .confirmFilaments(printer: inputs.hardware.model, swaps: asked)
+                }
+                for swap in swaps { target.filaments[swap.row] = swap.to }
                 let draft: AutomaticDraft
                 do {
-                    draft = try StudioPrinterSync.automaticDraft(inputs: inputs, printer: printer, current: current,
+                    draft = try StudioPrinterSync.automaticDraft(inputs: inputs, printer: printer, current: target,
                         colors: colors, previous: catalog, choices: choices, untouched: untouched, origin: previous, explicit: explicit,
                         usedRows: usedRows, remainingBySlotID: StudioAMSPairing.remainingBySlotID(device: device, slots: inputs.spools?.slots ?? []),
                         restoring: restoring)
