@@ -49,6 +49,11 @@ targets:
       - path: Resources/ThirdPartyNotices
         type: folder
         buildPhase: resources
+      # LOCAL (PadSlice): HMS text Bambu Studio downloads at run time instead of shipping
+      # (P1S: hms_en_01P.json). Kept apart from the pinned CoreResources/hms.
+      - path: Resources/PadSliceHMS
+        type: folder
+        buildPhase: resources
       - path: ../Packages/PrinterFileTransfer/Licenses
         type: folder
         buildPhase: resources

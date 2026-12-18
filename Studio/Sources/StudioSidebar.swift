@@ -236,7 +236,7 @@ struct StudioSidebarObjectMenuDescriptor {
         var roots: [Entry] = [
             group("object.actions", "", inline: true, children: [
                 action("object.rename", "Rename…", "pencil", intent: .rename),
-                action("object.clone", "Clone", StudioObjectBar.cloneSymbol, intent: .clone),
+                action("object.clone", "Clone…", StudioObjectBar.cloneSymbol, intent: .clone),
                 action("object.delete", "Delete", "trash", destructive: true, intent: .delete)
             ]),
             addVolume,
@@ -3765,7 +3765,7 @@ struct StudioSidebar: View {
     @ViewBuilder private func objectMenu(_ object: StudioObject) -> some View {
         Section {
             Button("Rename…", systemImage: "pencil") { renameText = object.name; renaming = object }
-            Button("Clone", systemImage: StudioObjectBar.cloneSymbol) {
+            Button("Clone…", systemImage: StudioObjectBar.cloneSymbol) {
                 // Switch to the object's plate first, then clone (one task).
                 Task { await model.focus(objectID: object.id); actions.duplicate() }
             }

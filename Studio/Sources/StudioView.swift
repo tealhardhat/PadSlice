@@ -94,6 +94,9 @@ struct StudioView: View {
     @State private var scaleBounds: CGRect?
     @State private var selectedPrimeTower: Int?
     @State private var importerOpen = false
+    /// The "Clone…" menu items' copies dialog (Bambu Studio's Clone) and its last count.
+    @State private var cloneRequest: StudioCloneRequest?
+    @State private var cloneCount = 2
     @State private var opensPrinterSetupAfterDismissal = false
     @State private var slicedExportAfterDismissal: (plate: Int, project: UUID)?
     /// The Files picker is open for a G-code file (desktop's preview-only G-code).
@@ -1629,6 +1632,14 @@ struct StudioView: View {
             } }
         }
         .onChange(of: settingsOpen) { _, open in if open { model.exitCanvasMode() } }
+        .sheet(item: $cloneRequest) { request in
+            StudioCloneCopiesForm(count: $cloneCount, title: "Clone \(request.name)",
+                                  onCancel: { cloneRequest = nil },
+                                  onClone: { copies in cloneRequest = nil; clone(request, copies: copies) },
+                                  onFill: { cloneRequest = nil; fillPlate(request) })
+                .presentationDetents([.height(250)])
+                .presentationDragIndicator(.hidden)
+        }
         .sheet(item: $model.textRequest) { request in StudioTextSheet(model: model, objectID: request.objectID, volumeID: request.volumeID) }
         .sheet(item: $model.svgRequest) { request in StudioSVGSheet(model: model, request: request) }
         .sheet(item: $model.svgEditRequest) { request in
@@ -1865,7 +1876,7 @@ struct StudioView: View {
         let model = model
         result.contextMenu = { id in
             StudioCanvasContextMenu.menu(model, objectID: id, actions: .init(
-                clone: duplicateSelectedObject, delete: deleteSelectedObject,
+                clone: askCloneCopies, delete: deleteSelectedObject,
                 openTool: { model.enterCanvasMode(StudioCanvasMode($0)) },
                 importModel: { requestOpen(append: model.hasObjects) },
                 cut: cutSelection, paste: pasteClipboard))
@@ -2126,6 +2137,11 @@ struct StudioView: View {
 
     private var selectionStack: some View {
         VStack(spacing: StudioSpace.x8) {
+            // The "Simplified 3D view" note rides on top of the stack, right
+            // aligned, so it moves with the object bar and never covers it.
+            if showsDisplayDetailNote {
+                displayDetailButton.frame(maxWidth: .infinity, alignment: .trailing)
+            }
             StudioOffPlateNotice(model: model)
             StudioUndoBanner(model: model, notice: $undoNotice)
             if model.canvasMode == .paint && model.workspace == .prepare {
@@ -2159,33 +2175,37 @@ struct StudioView: View {
         }
     }
 
-    /// Bottom right in Prepare: says when the canvas shows fewer triangles.
+    /// Says when the canvas shows fewer triangles (Prepare). It is the top row
+    /// of the bottom stack when that shows; bottom right on its own otherwise.
+    private var showsDisplayDetailNote: Bool { model.displayMeshSampled && model.workspace == .prepare }
+
     @ViewBuilder private var displayDetailNote: some View {
-        if model.displayMeshSampled && model.workspace == .prepare {
-            let usesProxies = model.meshes.contains(where: \.isDisplayProxy)
-            Button { showsDisplayDetailInfo = true } label: {
-                Label(usesProxies ? "Approximate 3D shapes" : "Simplified 3D view", systemImage: "info.circle")
-                    .studioFont(.caption)
-                    .foregroundStyle(StudioColor.textSecondary)
-                    .frame(minHeight: StudioSize.minimumTarget)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(StudioPressStyle(fill: .clear))
-            .popover(isPresented: $showsDisplayDetailInfo) {
-                Text(usesProxies
-                     ? "Some parts are drawn as simplified outlines or bounding boxes. Slicing uses the full model."
-                     : "This model is drawn with fewer triangles so the 3D view stays smooth. Slicing always uses the full model.")
-                    .studioFont(.footnote).foregroundStyle(StudioColor.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 300, alignment: .leading)
-                    .padding(StudioSpace.x12)
-                    .presentationCompactAdaptation(.popover)
-            }
-            .padding(StudioCanvasInsets.edge)
-            // Above the bottom-centre stack (object bar, plate strip) when one shows.
-            .padding(.bottom, selectionStackHeight > 0 ? selectionStackHeight + StudioSpace.x8 : 0)
-            .accessibilityIdentifier("canvas.reducedDetail")
+        if showsDisplayDetailNote && !(model.hasObjects || model.plateLayout.count > 1) {
+            displayDetailButton.padding(StudioCanvasInsets.edge)
         }
+    }
+
+    private var displayDetailButton: some View {
+        let usesProxies = model.meshes.contains(where: \.isDisplayProxy)
+        return Button { showsDisplayDetailInfo = true } label: {
+            Label(usesProxies ? "Approximate 3D shapes" : "Simplified 3D view", systemImage: "info.circle")
+                .studioFont(.caption)
+                .foregroundStyle(StudioColor.textSecondary)
+                .frame(minHeight: StudioSize.minimumTarget)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(StudioPressStyle(fill: .clear))
+        .popover(isPresented: $showsDisplayDetailInfo) {
+            Text(usesProxies
+                 ? "Some parts are drawn as simplified outlines or bounding boxes. Slicing uses the full model."
+                 : "This model is drawn with fewer triangles so the 3D view stays smooth. Slicing always uses the full model.")
+                .studioFont(.footnote).foregroundStyle(StudioColor.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 300, alignment: .leading)
+                .padding(StudioSpace.x12)
+                .presentationCompactAdaptation(.popover)
+        }
+        .accessibilityIdentifier("canvas.reducedDetail")
     }
 
     private var cameraMenu: some View {
@@ -2394,7 +2414,7 @@ struct StudioView: View {
                 openPrinters: { openPrinters() },
                 openSettings: { scope, index in openSettings(scope: scope, materialIndex: index) },
                 openTransform: { tool in model.enterCanvasMode(StudioCanvasMode(tool)) },
-                duplicate: { duplicateSelectedObject() },
+                duplicate: { askCloneCopies() },
                 importModel: { requestOpen(append: model.hasObjects) },
                 // Search settings (settings.open, ⌘F): the full sheet, every
                 // scope, with its search field focused (spec 2.2.4).
@@ -2467,6 +2487,27 @@ struct StudioView: View {
             return
         }
         Task { await model.duplicateSelected() }
+    }
+
+    /// The "Clone…" menu items: ask how many copies, or fill the plate (Bambu
+    /// Studio's Clone dialog). Several selected objects get one copy each, as before.
+    private func askCloneCopies() {
+        guard !model.isMultiSelection, let object = model.selectedObject else { duplicateSelectedObject(); return }
+        cloneRequest = StudioCloneRequest(id: object.id, name: StudioDisplayFormat.objectTitle(object.name))
+    }
+
+    /// Runs on the object the dialog was opened for, even if the selection moved.
+    private func clone(_ request: StudioCloneRequest, copies: Int) {
+        guard model.objects.contains(where: { $0.id == request.id }) else { return }
+        if model.selectedObjectID != request.id { model.selectObject(request.id) }
+        if copies == 1 { Task { await model.duplicateSelected() }; return }
+        withUndo({ "Cloned \(request.name) ×\(copies)" }) { await model.duplicateSelected(copies: copies) }
+    }
+
+    private func fillPlate(_ request: StudioCloneRequest) {
+        guard model.objects.contains(where: { $0.id == request.id }) else { return }
+        if model.selectedObjectID != request.id { model.selectObject(request.id) }
+        withUndo({ "Filled the plate with \(request.name)" }) { await model.fillPlateWithCopies() }
     }
 
     private var projectMaterialColors: StudioMaterialColors {
@@ -3239,4 +3280,10 @@ struct StudioTopBarLayout: Layout {
         let x = min(max(bounds.midX - centre.width / 2, lowest), max(lowest, highest))
         subviews[1].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(centre))
     }
+}
+
+/// The object a "Clone…" copies dialog was opened for.
+struct StudioCloneRequest: Identifiable {
+    let id: String
+    let name: String
 }

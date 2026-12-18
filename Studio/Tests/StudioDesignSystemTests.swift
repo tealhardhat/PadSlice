@@ -918,7 +918,7 @@ final class StudioDesignSystemTests: XCTestCase {
         let value = object(parts: 2)
         let menu = Descriptor(object: value, plates: plates(value), filaments: filaments)
         XCTAssertEqual(menu.entries.map(title), ["", "Add to object", "Tools", "", "Layer height", "Move to plate", ""])
-        XCTAssertEqual(try XCTUnwrap(group("object.actions", in: menu.entries)).children.map(title), ["Rename…", "Clone", "Delete"])
+        XCTAssertEqual(try XCTUnwrap(group("object.actions", in: menu.entries)).children.map(title), ["Rename…", "Clone…", "Delete"])
         XCTAssertEqual(try XCTUnwrap(group("object.tools", in: menu.entries)).children.map(title),
                        ["Center on plate", "Split", "Simplify", "Subdivision mesh (loses paint)", "Repair", "Brim ears…", "Export as STL…"])
         XCTAssertEqual(try XCTUnwrap(group("object.transforms", in: menu.entries)).children.map(title),

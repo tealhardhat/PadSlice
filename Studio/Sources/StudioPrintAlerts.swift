@@ -80,7 +80,7 @@ struct StudioPrintAlertContent: Equatable, Sendable {
 
     /// Resolve only for the printer which produced the event, including fleet members.
     static func visible(_ event: StudioPrintEvent, snapshot: StudioPrinterSnapshot, job: String?,
-                        dictionary: StudioHMSDictionary) -> Self? {
+                        dictionary: StudioHMSDictionary, printerName: String? = nil) -> Self? {
         var notice: String?
         if case .attention(let entry) = event {
             switch dictionary.lookup(hms: entry) {
@@ -90,8 +90,11 @@ struct StudioPrintAlertContent: Equatable, Sendable {
             }
         } else if case .failed = event, dictionary.isPrintCancellation(snapshot.printError) {
             return .init(title: "Print cancelled", body: (job.flatMap { $0.isEmpty ? nil : $0 } ?? "Your print") + " was cancelled.")
+        } else if case .failed = event, let code = snapshot.printError, code != 0 {
+            // LOCAL (PadSlice): say why the print stopped, not just its code.
+            notice = dictionary.text(forPrintError: code)
         }
-        return make(event, job: job, printer: snapshot.printerName, notice: notice)
+        return make(event, job: job, printer: printerName ?? snapshot.printerName, notice: notice)
     }
 
     static func make(_ event: StudioPrintEvent, job: String?, printer: String?, notice: String? = nil) -> StudioPrintAlertContent {
@@ -101,13 +104,24 @@ struct StudioPrintAlertContent: Equatable, Sendable {
         case .finished:
             return .init(title: "Print finished", body: "\(print) finished\(on).")
         case .failed(let error):
+            // LOCAL (PadSlice): the printer's own words when the error is known.
+            if let notice {
+                return .init(title: "Print failed", body: "\(print) stopped\(on): \(notice)")
+            }
             return .init(title: "Print failed", body: "\(print) stopped" + (error.map { " with error \($0)" } ?? "") + ". Open PadSlice for details.")
         case .paused(let reason):
             return .init(title: "Print paused", body: "\(print) paused" + (reason.map { ": \($0)" } ?? "") + ".")
         case .runout:
             return .init(title: "Filament ran out", body: "\(print) paused because the filament ran out. Load filament to continue.")
         case .attention(let entry):
-            return .init(title: "Printer needs attention", body: (notice ?? "Notice \(entry.text).") + " Open PadSlice for details.")
+            // LOCAL (PadSlice): name the printer, and when the code isn't in Bambu's list,
+            // say so plainly instead of showing the bare number.
+            let who = printer.flatMap { $0.isEmpty ? nil : $0 }
+            let title = who.map { "\($0) needs attention" } ?? "Printer needs attention"
+            guard let notice else {
+                return .init(title: title, body: "\(who ?? "The printer") reported an issue (code \(entry.text)). Check the printer's screen for details.")
+            }
+            return .init(title: title, body: notice + " Open PadSlice for details.")
         }
     }
 
@@ -388,7 +402,8 @@ enum StudioPhoneNotificationDestination: Equatable, Sendable {
     private func post(_ event: StudioPrintEvent, snapshot: StudioPrinterSnapshot, printer: StudioDeviceStore?) {
         guard let words = StudioPrintAlertContent.visible(event, snapshot: snapshot,
             job: showsPrintNames ? snapshot.jobName.map(StudioFlowDynamicsMode.displayJobName) : nil,
-            dictionary: printer?.alertDictionary(forCurrentReport: snapshot) ?? .unavailable) else { return }
+            dictionary: printer?.alertDictionary(forCurrentReport: snapshot) ?? .unavailable,
+            printerName: printer?.endpoint?.displayName) else { return }
         let content = UNMutableNotificationContent()
         content.title = words.title
         content.body = words.body

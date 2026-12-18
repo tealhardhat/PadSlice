@@ -782,7 +782,7 @@ struct StudioOffPlateNotice: View {
                               image: UIImage(systemName: object.printable ? "eye.slash" : "eye")) { _ in
             Task { await model.setPrintable(!object.printable, for: object) }
         })
-        let clone = UIAction(title: "Clone", image: UIImage(systemName: StudioObjectBar.cloneSymbol)) { _ in actions.clone() }
+        let clone = UIAction(title: "Clone…", image: UIImage(systemName: StudioObjectBar.cloneSymbol)) { _ in actions.clone() }
         let delete = UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in actions.delete() }
         // Desktop's Add part / negative part / modifier / blocker / enforcer (spec 2.1).
         let volumes = StudioVolumeKind.allCases.map { kind in
@@ -799,11 +799,13 @@ struct StudioOffPlateNotice: View {
         if !model.canCut { cut.attributes = .disabled }
         let paste = UIAction(title: "Paste", image: UIImage(systemName: "doc.on.clipboard")) { _ in actions.paste() }
         if !model.canPaste { paste.attributes = .disabled }
+        // Clone… and Delete first, as in the object list's menu (and on screen
+        // without scrolling).
         return UIMenu(title: object.name.isEmpty ? "Object" : object.name, children: [
+            UIMenu(options: .displayInline, children: [clone, delete]),
             UIMenu(options: .displayInline, children: tools),
             UIMenu(title: "Add to object", image: UIImage(systemName: "plus.square.on.square"), children: volumes),
             UIMenu(options: .displayInline, children: [copy, cut, paste]),
-            UIMenu(options: .displayInline, children: [clone, delete]),
         ])
     }
 

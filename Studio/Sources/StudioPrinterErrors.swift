@@ -159,7 +159,9 @@ struct StudioHMSDictionary: Sendable {
     }()
 
     func isPrintCancellation(_ code: Int?) -> Bool {
-        guard h2c, code == 0x0300_400C, case .text = lookup(printError: 0x0300_400C) else { return false }
+        // LOCAL (PadSlice): every loaded table (P1S, P2S, H2C) lists 0300-400C as
+        // "The task was canceled.", so a cancel is announced as one on those printers too.
+        guard code == 0x0300_400C, case .text = lookup(printError: 0x0300_400C) else { return false }
         return true
     }
 
@@ -189,12 +191,21 @@ struct StudioHMSDictionary: Sendable {
     private static let textO1D = load(from: .main, prefix: "094")
     private static let textO1S = load(from: .main, prefix: "093")
     private static let textO1E = load(from: .main, prefix: "239")
+    /// LOCAL (PadSlice): Bambu Studio downloads the P1/X1/A1 tables at run time instead of
+    /// shipping them. PadSlice bundles a copy (Resources/PadSliceHMS), text only.
+    private static let textC12 = loadPadSlice(prefix: "01P")
+
+    static func loadPadSlice(prefix: String) -> StudioHMSDictionary {
+        let info = Bundle.main.url(forResource: "hms_" + language + "_" + prefix, withExtension: "json", subdirectory: "PadSliceHMS")
+            .flatMap { try? Data(contentsOf: $0) }
+        return StudioHMSDictionary(info: info, actions: nil, deviceType: prefix)
+    }
 
     static func forPrinter(serial: String?, model: String?, product: String? = nil) -> StudioHMSDictionary {
         // LOCAL: the P2S (and other newer models) can omit printer_type in
         // push_status; their version reply's product name then names the model.
         let model = model ?? product.flatMap { name in
-            ["N6", "N7", "N9", "N10", "O1C", "O1D", "O1S", "O1E"].first { StudioDevicePresentation.exactModelName(code: $0) == name }
+            ["N6", "N7", "N9", "N10", "O1C", "O1D", "O1S", "O1E", "C12"].first { StudioDevicePresentation.exactModelName(code: $0) == name }
         }
         guard let serial, let model, let exact = StudioDevicePresentation.exactModelName(code: model),
               product == nil || product == exact || product == model else { return unavailable }
@@ -208,6 +219,7 @@ struct StudioHMSDictionary: Sendable {
         case ("094", "O1D"): return textO1D
         case ("093", "O1S"): return textO1S
         case ("239", "O1E"): return textO1E
+        case ("01P", "C12"): return textC12
         default: return unavailable
         }
     }
@@ -379,6 +391,14 @@ extension StudioDeviceStore {
         if let model = report.printerModel {
             guard inventory.modelCode == model else { return .unavailable }
             return .forPrinter(serial: serial, model: model, product: report.productName)
+        }
+
+        // LOCAL (PadSlice): the P1S, P2S and other non-H2C printers omit printer_type on
+        // the local network; their model is confirmed on this connection by the version
+        // reply (inventory.modelCode). forPrinter also checks the serial prefix. Text only.
+        if report.reportTree["printer_type"] == nil, let code = inventory.modelCode,
+           StudioDevicePresentation.exactModelName(code: code) != StudioRemotePrintModelProof.h2cProduct {
+            return .forPrinter(serial: serial, model: code, product: report.productName)
         }
 
         // A full status can omit printer_type. Only use the original observation

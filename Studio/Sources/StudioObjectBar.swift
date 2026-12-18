@@ -692,28 +692,10 @@ struct StudioObjectBar: View {
 
     /// "Clone several…": how many copies, placed in free spots on the plate.
     private var copiesPopover: some View {
-        VStack(alignment: .leading, spacing: StudioSpace.x12) {
-            Stepper(value: $cloneCount, in: 1...StudioClonePlacement.maximumCopies) {
-                Text("Copies: \(cloneCount)").studioFont(.body).monospacedDigit().foregroundStyle(StudioColor.textPrimary)
-            }
-            .frame(minHeight: StudioSize.minimumTarget)
-            .accessibilityIdentifier("selection.clone.count")
-            HStack {
-                Button("Cancel", role: .cancel) { choosingCopies = false }
-                    .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.studioQuiet)
-                Spacer()
-                Button("Clone \(cloneCount)") {
-                    choosingCopies = false
-                    let copies = cloneCount
-                    Task { await model.duplicateSelected(copies: copies) }
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.studioPrimary)
-                .accessibilityIdentifier("selection.clone.confirm")
-            }
-        }
-        .padding(StudioSpace.x16)
+        StudioCloneCopiesForm(count: $cloneCount, onCancel: { choosingCopies = false }, onClone: { copies in
+            choosingCopies = false
+            Task { await model.duplicateSelected(copies: copies) }
+        })
         .frame(width: 280)
         .presentationCompactAdaptation(.popover)
     }
@@ -1160,5 +1142,48 @@ enum StudioFlushOption: String, CaseIterable, Identifiable {
         case .object: return "Flush into this object"
         case .support: return "Flush into objects' support"
         }
+    }
+}
+
+/// Bambu Studio's Clone dialog: how many copies (placed in free spots on the
+/// object's plate, nearest first), or fill the plate with as many as fit.
+/// Shared by the object bar's "Clone several…" and every "Clone…" menu item.
+struct StudioCloneCopiesForm: View {
+    @Binding var count: Int
+    var title: String?
+    var onCancel: () -> Void
+    var onClone: (Int) -> Void
+    var onFill: (() -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: StudioSpace.x12) {
+            if let title {
+                Text(title).studioFont(.sectionTitle).foregroundStyle(StudioColor.textPrimary).lineLimit(2)
+            }
+            Stepper(value: $count, in: 1...StudioClonePlacement.maximumCopies) {
+                Text("Copies: \(count)").studioFont(.body).monospacedDigit().foregroundStyle(StudioColor.textPrimary)
+            }
+            .frame(minHeight: StudioSize.minimumTarget)
+            .accessibilityIdentifier("selection.clone.count")
+            if let onFill {
+                Button(action: onFill) {
+                    Label("Fill the plate with copies", systemImage: "square.grid.3x3")
+                        .frame(maxWidth: .infinity, minHeight: StudioSize.minimumTarget, alignment: .leading)
+                }
+                .buttonStyle(.studioQuiet)
+                .accessibilityIdentifier("selection.clone.fillPlate.confirm")
+            }
+            HStack {
+                Button("Cancel", role: .cancel, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                    .buttonStyle(.studioQuiet)
+                Spacer()
+                Button(count == 1 ? "Clone" : "Clone \(count)") { onClone(count) }
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.studioPrimary)
+                    .accessibilityIdentifier("selection.clone.confirm")
+            }
+        }
+        .padding(StudioSpace.x16)
     }
 }
