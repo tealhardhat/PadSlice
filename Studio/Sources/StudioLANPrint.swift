@@ -904,8 +904,29 @@ extension StudioLANStartWatch.Report {
 
         // 2. The print command, recorded as in flight first, sent once, and
         // only while the same session still shows the printer idle and current.
+        // LOCAL (PadSlice): an idle P1S can stay silent for 30 s during the upload,
+        // which marks the same session quiet. Ask for a report and wait up to 10 s
+        // for it to bring the session back before deciding.
+        if device.existingLocalPrintSession() != access.session,
+           device.quietLocalPrintSession() == access.session {
+            StudioDiag.trace("lanPrint", "session quiet after upload; asking for a report")
+            device.requestQuietAfterUploadStatus(session: access.session)
+            let quietDeadline = ContinuousClock.now + .seconds(10)
+            while !Task.isCancelled, !cancelledUploads.contains(id), !expiredUploads.contains(id),
+                  device.existingLocalPrintSession() != access.session,
+                  device.quietLocalPrintSession() == access.session, ContinuousClock.now < quietDeadline {
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            StudioDiag.trace("lanPrint", "quiet wait ended: connected=\(device.existingLocalPrintSession() == access.session)")
+        }
         guard device.existingLocalPrintSession() == access.session else {
-            update(id) { $0.state = .failed; $0.reason = "The printer connection changed before the print command, so it wasn't sent." }
+            let quiet = device.quietLocalPrintSession() == access.session
+            update(id) {
+                $0.state = .failed
+                $0.reason = quiet
+                    ? "The printer stopped reporting its status before the print command, so it wasn't sent. The file is on the printer."
+                    : "The printer connection changed before the print command, so it wasn't sent."
+            }
             return
         }
         guard (device.statusIsFresh || device.canFinishBackgroundPrint(id, session: access.session)),

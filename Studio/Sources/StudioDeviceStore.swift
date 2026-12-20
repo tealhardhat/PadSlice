@@ -1158,6 +1158,25 @@ import PrinterFileTransfer
         return generation
     }
 
+    /// LOCAL (PadSlice): the same session, only quiet. An idle P1S on a direct
+    /// connection can send nothing for over 30 s, which marks it stale without
+    /// changing the session (only a reconnect rotates `generation`). A send that
+    /// finished its upload in that gap was refused as "connection changed".
+    /// Never grants command admission: the caller still requires `.connected`.
+    func quietLocalPrintSession() -> UUID? {
+        guard phase == .stale, !sceneIsBackgrounded, acceptedSubscription, !connectionUsesRemoteAccess,
+              transport != nil, endpoint != nil, activeAccessCode != nil else { return nil }
+        return generation
+    }
+
+    /// LOCAL (PadSlice): ask a quiet session for its report after an upload,
+    /// with the post-upload read's own short cooldown (not the 5-minute limit).
+    @discardableResult
+    func requestQuietAfterUploadStatus(session: UUID) -> StudioStatusRequestLimiter.Decision? {
+        guard quietLocalPrintSession() == session, let endpoint, let transport else { return nil }
+        return transport.requestPrintStatus(.afterUpload, serial: endpoint.serial)
+    }
+
     /// Revoke new mutations without closing a transport used by a send.
     func sceneEnteredBackground() {
         guard !sceneIsBackgrounded else { return }
