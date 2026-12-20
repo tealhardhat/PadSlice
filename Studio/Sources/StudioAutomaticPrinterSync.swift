@@ -163,6 +163,8 @@ import Foundation
     struct FilamentSwapQuestion: Equatable {
         let printer: String
         let swaps: [StudioPrinterSyncAction.FilamentSwap]
+        /// The saved printer preset for another model this tap leaves, if any.
+        var leaving: String? = nil
     }
     @Published private(set) var filamentSwapQuestion: FilamentSwapQuestion?
     private var swapRestore: Restore?
@@ -401,10 +403,10 @@ import Foundation
                     "Replaced " + swaps.map { "filament \($0.row + 1) with \($0.to)" }.joined(separator: ", ") + "."
                 }
             }
-        case .confirmFilaments(let printer, let swaps):
+        case .confirmFilaments(let printer, let swaps, let leaving):
             // LOCAL (PadSlice): ask first. The answer re-runs this tap with the approved list.
             swapRestore = Restore(input: input, gate: startedAt, revision: model.profileRevision)
-            filamentSwapQuestion = .init(printer: printer, swaps: swaps)
+            filamentSwapQuestion = .init(printer: printer, swaps: swaps, leaving: leaving)
             manualSyncNote = nil
             publish(handled?.state ?? .waiting)
             return

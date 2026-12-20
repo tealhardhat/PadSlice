@@ -57,7 +57,8 @@ enum StudioPrinterSyncAction {
         case failed(String)
         /// LOCAL (PadSlice): a Sync tap found filaments the new printer can't use. Ask
         /// before replacing them (Bambu Studio replaces them when the printer changes).
-        case confirmFilaments(printer: String, swaps: [FilamentSwap])
+        /// `leaving`: the saved printer preset for another model that the tap switches away from.
+        case confirmFilaments(printer: String, swaps: [FilamentSwap], leaving: String? = nil)
     }
 
     /// LOCAL (PadSlice): one project filament the new printer can't use, and its replacement.
@@ -467,8 +468,15 @@ extension StudioPrinterSyncAction {
         return .init(hardware: hardware, spools: spools, spoolIssue: spoolIssue)
     }
 
+    /// LOCAL (PadSlice): a saved printer preset made for another printer model (e.g. a
+    /// saved P1S preset while syncing with a P2S). Keeping it would leave the project on
+    /// the wrong printer and stop the sync before its filaments are checked.
+    static func customPresetIsForOtherModel(_ preset: StudioPreset, model: String) -> Bool {
+        preset.system != true && preset.origin != .project && !preset.printerModel.isEmpty && preset.printerModel != model
+    }
+
     static func automaticTargets(hardware: StudioPrinterSyncInventory, current: ProfileSelection,
-                                 catalog: ProfileCatalogState) throws -> [StudioPreset] {
+                                 catalog: ProfileCatalogState, leavingOtherModel: Bool = false) throws -> [StudioPreset] {
         let existing = catalog.printers.first { $0.name == current.printer }
         guard !current.severalSizes else {
             throw StudioPrinterSyncError.incompatible("Your project uses several nozzle sizes. Its hotend assignments were kept.")
@@ -486,7 +494,8 @@ extension StudioPrinterSyncAction {
         let targets = ordered.compactMap { diameter -> StudioPreset? in
             guard let size = supported.first(where: { abs($0 - diameter) < 0.0001 }), seen.insert(size).inserted,
                   let printer = try? StudioPrinterSync.targetPrinter(inventory: hardware, diameter: size,
-                                                                    current: current, catalog: catalog) else { return nil }
+                                                                    current: current, catalog: catalog,
+                                                                    leavingOtherModel: leavingOtherModel) else { return nil }
             if printer.nozzleCount > 1 && hardware.model != "Bambu Lab H2C" {
                 guard printer.physicalExtruderMap.count == printer.nozzleCount,
                       printer.physicalExtruderMap.allSatisfy({ id in hardware.nozzles.contains {
@@ -496,7 +505,8 @@ extension StudioPrinterSyncAction {
             }
             return printer
         }
-        if targets.isEmpty, let existing, existing.system != true, existing.origin != .project {
+        if targets.isEmpty, let existing, existing.system != true, existing.origin != .project,
+           !(leavingOtherModel && customPresetIsForOtherModel(existing, model: hardware.model)) {
             throw StudioPrinterSyncError.incompatible("Your custom printer preset was kept.")
         }
         guard !targets.isEmpty else { throw StudioPrinterSyncError.noPrinterPreset }
@@ -589,7 +599,12 @@ extension StudioPrinterSyncAction {
                                            settings: model.effectiveSettings, markers: model.layerMarkers)
             }
             let explicit = inputs.spools.map { model.currentSyncedFilamentSlots(in: $0, device: device) } ?? [:]
-            let candidates = try automaticTargets(hardware: inputs.hardware, current: current, catalog: catalog)
+            // LOCAL (PadSlice): only a Sync tap leaves a saved preset made for another printer model.
+            let leaving = restoring ? catalog.printers.first(where: { $0.name == current.printer })
+                .flatMap { customPresetIsForOtherModel($0, model: inputs.hardware.model) ? $0.name : nil } : nil
+            let candidates = try automaticTargets(hardware: inputs.hardware, current: current, catalog: catalog,
+                                                  leavingOtherModel: leaving != nil)
+            if let leaving { StudioDiag.log("printerSync.apply", "saved preset \(leaving) is for another model; switching to \(inputs.hardware.model)") }
             var problem = StudioPrinterSyncError.noPrinterPreset
             for printer in candidates {
                 try verify()
@@ -609,8 +624,8 @@ extension StudioPrinterSyncAction {
                 var target = current
                 let swaps = restoring ? filamentSwaps(current: current, printer: printer, previous: catalog, choices: choices) : []
                 let asked = swaps.filter { !$0.sameFilament }
-                if !asked.isEmpty, approvedSwaps != asked {
-                    return .confirmFilaments(printer: inputs.hardware.model, swaps: asked)
+                if !asked.isEmpty || leaving != nil, approvedSwaps != asked {
+                    return .confirmFilaments(printer: inputs.hardware.model, swaps: asked, leaving: leaving)
                 }
                 for swap in swaps { target.filaments[swap.row] = swap.to }
                 let draft: AutomaticDraft

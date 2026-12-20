@@ -211,10 +211,12 @@ enum StudioPrinterSync {
         return type
     }
 
-    static func targetPrinter(inventory: StudioPrinterSyncInventory, diameter: Double, current: ProfileSelection, catalog: ProfileCatalogState) throws -> StudioPreset {
+    static func targetPrinter(inventory: StudioPrinterSyncInventory, diameter: Double, current: ProfileSelection, catalog: ProfileCatalogState,
+                              leavingOtherModel: Bool = false) throws -> StudioPreset {
         guard inventory.kind == .printer, diameter.isFinite, diameter > 0 else { throw StudioPrinterSyncError.noPrinterPreset }
         if let selected = catalog.printers.first(where: { $0.name == current.printer }),
-           selected.system != true, selected.origin != .project {
+           selected.system != true, selected.origin != .project,
+           !(leavingOtherModel && StudioPrinterSyncAction.customPresetIsForOtherModel(selected, model: inventory.model)) {
             throw StudioPrinterSyncError.incompatible("The current custom printer preset was kept.")
         }
         let matches = catalog.printers.filter { $0.system == true && $0.printerModel == inventory.model &&

@@ -1287,7 +1287,7 @@ struct StudioSidebar: View {
                 // PadSlice asks first and lists each replacement.
                 .alert(swapTitle, isPresented: Binding(get: { sync.filamentSwapQuestion != nil },
                                                        set: { if !$0 { sync.cancelFilamentSwaps() } })) {
-                    Button("Replace and sync") { sync.confirmFilamentSwaps() }
+                    Button(sync.filamentSwapQuestion?.leaving != nil ? "Switch and sync" : "Replace and sync") { sync.confirmFilamentSwaps() }
                     Button("Cancel", role: .cancel) { sync.cancelFilamentSwaps() }
                 } message: {
                     Text(swapMessage)
@@ -1297,6 +1297,7 @@ struct StudioSidebar: View {
 
         private var swapTitle: String {
             let name = sync.filamentSwapQuestion.map { StudioSidebar.shortPrinterName($0.printer) } ?? "printer"
+            if sync.filamentSwapQuestion?.leaving != nil { return "Switch this project to the \(name)?" }
             return "Replace filaments for the \(name)?"
         }
 
@@ -1305,6 +1306,13 @@ struct StudioSidebar: View {
             let name = StudioSidebar.shortPrinterName(question.printer)
             let rows = question.swaps.map { "Filament \($0.row + 1): \($0.from) → \($0.to)" }.joined(separator: "\n")
             let one = question.swaps.count == 1
+            // LOCAL (PadSlice): a saved preset made for another printer model is left too.
+            if let leaving = question.leaving {
+                let printer = "The project's printer preset \u{201C}\(leaving)\u{201D} is for another printer. It will switch to the \(name)'s Bambu preset."
+                let filaments = question.swaps.isEmpty ? "" :
+                    "\n\n" + (one ? "This filament isn't" : "These filaments aren't") + " compatible with the \(name) and will be replaced:\n\n" + rows
+                return printer + filaments + "\n\nYour saved presets aren't changed."
+            }
             return (one ? "This filament isn't" : "These filaments aren't") + " compatible with the \(name) and will be replaced:\n\n" +
                 rows + "\n\nYour saved presets aren't changed."
         }
