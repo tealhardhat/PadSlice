@@ -86,7 +86,7 @@ public final class PrinterStorageClient: @unchecked Sendable {
         defer { endOperation() }
         let output = try ExclusiveOutputFile(destination)
         do {
-            let receipt = try await perform(selection: selection, accessCode: accessCode) { engine in
+            let receipt = try await perform(selection: selection, accessCode: accessCode, label: "download") { engine in
                 try engine.download(file, output: output, maximum: maximumBytes, progress: progress)
             }
             try output.finish()
@@ -108,7 +108,7 @@ public final class PrinterStorageClient: @unchecked Sendable {
               FTPControlInput.validAccessCode(accessCode) else { throw TransferFailure(.invalidInput) }
         try beginOperation()
         defer { endOperation() }
-        return try await perform(selection: selection, accessCode: accessCode) { engine in
+        return try await perform(selection: selection, accessCode: accessCode, label: "picture read") { engine in
             try engine.prefix(file, limit: maximumBytes)
         }
     }
@@ -124,10 +124,10 @@ public final class PrinterStorageClient: @unchecked Sendable {
         defer { endOperation() }
         guard confirmation.consume() else { throw TransferFailure(.invalidInput) }
         let path = confirmation.path
-        return try await perform(selection: selection, accessCode: accessCode) { engine in try engine.delete(path) }
+        return try await perform(selection: selection, accessCode: accessCode, label: "delete") { engine in try engine.delete(path) }
     }
 
-    private func perform<T: Sendable>(selection: PrinterSelectionLease, accessCode: String,
+    private func perform<T: Sendable>(selection: PrinterSelectionLease, accessCode: String, label: String = "list",
                                       _ body: @escaping @Sendable (StorageEngine) throws -> T) async throws -> T {
         let cancellation = try Cancellation(), operation = UUID()
         try selection.attach(cancellation, id: operation)
@@ -144,6 +144,7 @@ public final class PrinterStorageClient: @unchecked Sendable {
                         catch { throw TransferFailure(.certificateRejected) }
                         let engine = try StorageEngine(selection: selection, accessCode: accessCode, verifier: verifier,
                                                        cancellation: cancellation, limits: self.limits, controlPort: self.controlPort)
+                        engine.label = label + " …" + String(selection.selection.serial.suffix(4))
                         continuation.resume(returning: try engine.run { try body(engine) })
                     } catch { continuation.resume(throwing: error) }
                 }
@@ -280,6 +281,11 @@ final class StorageEngine {
     var bytes = 0
     var writeState: RemoteWriteState = .notAttempted
     var replyCode: Int?
+    // LOCAL (PadSlice) diagnostics: which step a failure happened in, and when.
+    var label = "storage"
+    var step = "connect"
+    var started = 0.0
+    func elapsed() -> String { String(format: "%.1fs", ftpo_now() - started) }
 
     init(selection: PrinterSelectionLease, accessCode: String, verifier: PeerVerifier, cancellation: Cancellation,
          limits: TransferLimits, controlPort: UInt16) throws {
@@ -294,17 +300,25 @@ final class StorageEngine {
         }
         transport = t
     }
-    deinit { ftpo_destroy(transport) }
+    deinit {
+        ftpo_destroy(transport)
+        if started > 0 { ftpDiagnostic("\(label): connection closed after \(elapsed())") }
+    }
 
     /// Connect, verify, log in once, run the operation, QUIT. The socket is
     /// always closed when the engine is released.
     func run<T>(_ operation: () throws -> T) throws -> T {
         ftpu_enter(cancellation.raw); defer { ftpu_leave(); secret = nil }
         do {
+            started = ftpo_now()
+            ftpDiagnostic("\(label): connecting (port \(controlPort))")
             try check(); try phaseDeadline()
             try success(ftpo_connect_control(transport, controlPort))
+            step = "greeting"
+            ftpDiagnostic("\(label): connected and secured after \(elapsed())")
             let greeting = try reply()
             if greeting.code == 120 { try expect([220], try reply()) } else { try expect([220], greeting) }
+            step = "sign-in"
             try send("USER bblp")
             let user = try reply()
             if user.code == 331 {
@@ -312,14 +326,18 @@ final class StorageEngine {
                 try send("PASS " + secret); self.secret = nil
                 try expect([230], try reply())
             } else { try expect([230], user); secret = nil }
+            step = "operation"
             let value = try operation()
             try? send("QUIT")
+            ftpDiagnostic("\(label): done in \(elapsed())")
             return value
         } catch let e as TransferFailure {
+            ftpDiagnostic("\(label): failed \(e.code.rawValue) at \(step) after \(elapsed()), reply=\(e.replyCode.map(String.init) ?? "-")")
             if !selection.isCurrent { throw failure(.staleSelection) }
             if cancellation.cancelled { throw failure(.cancelled) }
             throw TransferFailure(e.code, state: writeState, bytes: bytes, reply: e.replyCode ?? replyCode)
         } catch {
+            ftpDiagnostic("\(label): failed (\(error)) at \(step) after \(elapsed())")
             if !selection.isCurrent { throw failure(.staleSelection) }
             if cancellation.cancelled { throw failure(.cancelled) }
             throw failure(.protocolRejected)

@@ -1122,6 +1122,14 @@ struct StudioPrintControlOutcome: Equatable {
                     if action == .stop {
                         guard let expectedStop else { throw StudioProblem.message("The print changed. Nothing was sent.") }
                         reply = try await device.stopConfirmedPrint(message.fields, expected: expectedStop)
+                    } else if message.fields["led_node"] as? String == "chamber_light2" {
+                        // LOCAL (PadSlice): like Bambu Studio, the second light is sent too. A printer
+                        // with one chamber light (P1S, P2S) refuses it ("did not find the valid led")
+                        // after accepting the first, so that refusal alone isn't a failure.
+                        do { _ = try await device.sendControlCommand(message.fields, envelope: message.envelope, timeout: 10) }
+                        catch StudioFilamentCommandError.refused(let text) {
+                            StudioDiag.trace("chamberLight", "second light refused (printer has one chamber light): \(text)")
+                        }
                     } else {
                         reply = try await device.sendControlCommand(message.fields, envelope: message.envelope, timeout: 10)
                     }

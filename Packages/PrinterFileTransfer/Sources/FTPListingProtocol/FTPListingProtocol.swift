@@ -111,7 +111,11 @@ public struct FTPListingReply {
 /// LOCAL DIAGNOSTICS: one stderr line per FTP command verb or reply code. Never logs arguments.
 public func ftpDiagnostic(_ message: String) {
     FileHandle.standardError.write(Data("PFDIAG ftp: \(message)\n".utf8))
+    ftpDiagnosticSink?(message)
 }
+
+/// LOCAL (PadSlice): where these lines also go (the app's Diagnostics log). nil = stderr only.
+nonisolated(unsafe) public var ftpDiagnosticSink: (@Sendable (String) -> Void)?
 
 /// LOCAL FIX: reply codes meaning "this server doesn't implement EPSV".
 public let ftpEPSVUnsupportedCodes: Set<Int> = [500, 501, 502]

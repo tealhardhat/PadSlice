@@ -177,7 +177,11 @@ extension StudioPrintPictureStore {
               let lease = try? PrinterSelectionLease(serial: access.serial, ipv4: access.host, generation: access.session) else { return nil }
         let code = access.accessCode
         return { file, maximumBytes in
-            do { return try await client.readPrefix(file, maximumBytes: maximumBytes, selection: lease, accessCode: code).data }
+            do {
+                return try await StudioTransferBackgroundTime.run("Print picture") {
+                    try await client.readPrefix(file, maximumBytes: maximumBytes, selection: lease, accessCode: code).data
+                }
+            }
             catch let failure as TransferFailure where failure.code == .remoteRejected { throw FileMissing() }
         }
     }

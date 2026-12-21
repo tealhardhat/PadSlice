@@ -127,6 +127,11 @@ private final class TransferEngine {
     var bytes = 0
     var writeState: RemoteWriteState = .notAttempted
     var replyCode: Int?
+    // LOCAL (PadSlice) diagnostics: which step a failure happened in, and when.
+    var step = "connect"
+    var started = 0.0
+    var label: String { (download ? "verify" : "upload") + " …" + String(selection.selection.serial.suffix(4)) }
+    func elapsed() -> String { String(format: "%.1fs", ftpo_now() - started) }
 
     init(package: ImmutablePrintPackage, owned: OwnedRemoteFile, selection: PrinterSelectionLease,
          accessCode: String, verifier: PeerVerifier, cancellation: Cancellation, limits: TransferLimits,
@@ -142,15 +147,23 @@ private final class TransferEngine {
         }
         transport = t
     }
-    deinit { ftpo_destroy(transport) }
+    deinit {
+        ftpo_destroy(transport)
+        if started > 0 { ftpDiagnostic("\(label): connection closed after \(elapsed())") }
+    }
 
     func run() throws -> Int {
         ftpu_enter(cancellation.raw); defer { ftpu_leave(); secret = nil }
         do {
+            started = ftpo_now()
+            ftpDiagnostic("\(label): connecting (port \(controlPort))")
             try check(); report(.connecting); try phaseDeadline()
             try success(ftpo_connect_control(transport, controlPort))
+            step = "greeting"
+            ftpDiagnostic("\(label): connected and secured after \(elapsed())")
             let greeting = try reply(allowGreeting: true)
             if greeting.code == 120 { try expect([220], try reply()) } else { try expect([220], greeting) }
+            step = "sign-in"
             report(.authenticating)
             try send("USER bblp")
             let user = try reply()
@@ -159,6 +172,7 @@ private final class TransferEngine {
                 try send("PASS " + secret); self.secret = nil
                 try expect([230], try reply())
             } else { try expect([230], user); secret = nil }
+            step = "data setup"
             report(.protectingData)
             for command in ["PBSZ 0", "PROT P", "TYPE I"] { try send(command); try expect([200], try reply()) }
             try send("EPSV")
@@ -179,7 +193,9 @@ private final class TransferEngine {
             ftpDiagnostic("upload data channel ready")
             guard ftpo_flag(transport, FTPO_DATA_RESUMED) == 1,
                   ftpo_flag(transport, FTPO_CACHED_LEAF_MATCHED) == 1 else { throw failure(.sessionNotResumed) }
+            step = download ? "download" : "send"
             if download { try receivePayload() } else { try sendPayload() }
+            step = "completion"
             report(.awaitingCompletion)
             try expect([226], try reply())
             if !download { writeState = .completed226 }
@@ -187,17 +203,18 @@ private final class TransferEngine {
             // QUIT housekeeping cannot turn a confirmed transfer into an
             // uncertain write or trigger a retry. The socket is always closed.
             try? send("QUIT")
+            ftpDiagnostic("\(label): done, \(bytes) bytes in \(elapsed())")
             report(.completed)
             return bytes
         } catch let e as TransferFailure {
-            ftpDiagnostic("upload failed \(e.code.rawValue) reply=\(e.replyCode.map(String.init) ?? "-")")
+            ftpDiagnostic("\(label): failed \(e.code.rawValue) at \(step) after \(elapsed()), \(bytes) bytes, reply=\(e.replyCode.map(String.init) ?? "-")")
             // Cancellation/stale selection outrank the transport's sanitized
             // socket error and retain write uncertainty/completion evidence.
             if !selection.isCurrent { throw failure(.staleSelection) }
             if cancellation.cancelled { throw failure(.cancelled) }
             throw TransferFailure(e.code, state: writeState, bytes: bytes, reply: e.replyCode ?? replyCode)
         } catch {
-            ftpDiagnostic("upload failed other \(error)")
+            ftpDiagnostic("\(label): failed (\(error)) at \(step) after \(elapsed())")
             if !selection.isCurrent { throw failure(.staleSelection) }
             if cancellation.cancelled { throw failure(.cancelled) }
             throw failure(.protocolRejected)

@@ -183,7 +183,9 @@ final class StudioLiveStorageBrowser: StudioStorageBrowsing, @unchecked Sendable
         self.device = device; host = access.host; serial = access.serial
         let client = self.client, code = access.accessCode
         self.deleteOperation = deleteOperation ?? { confirmation, lease in
-            _ = try await client.delete(confirmation, selection: lease, accessCode: code)
+            _ = try await StudioTransferBackgroundTime.run("Printer file delete") {
+                try await client.delete(confirmation, selection: lease, accessCode: code)
+            }
         }
     }
 
@@ -195,7 +197,12 @@ final class StudioLiveStorageBrowser: StudioStorageBrowsing, @unchecked Sendable
         let preferred = lock.withLock { mode }
         Self.installTrace()
         let listing: PrinterStorageListing
-        do { listing = try await client.list(directory, mode: preferred, selection: lease, accessCode: accessCode) }
+        let client = self.client, lease = self.lease, code = self.accessCode
+        do {
+            listing = try await StudioTransferBackgroundTime.run("Printer files") {
+                try await client.list(directory, mode: preferred, selection: lease, accessCode: code)
+            }
+        }
         catch { StudioDiag.trace("storage.list", "\(directory) FAILED \(Self.describe(error))"); throw error }
         // Remember which command this printer answers (MLSD, LIST or NLST).
         lock.withLock { mode = listing.mode }
@@ -209,8 +216,11 @@ final class StudioLiveStorageBrowser: StudioStorageBrowsing, @unchecked Sendable
         Self.installTrace()
         StudioDiag.trace("storage.download", "start \(file)")
         do {
-            let receipt = try await client.download(file, to: destination, maximumBytes: maximumBytes, selection: lease,
-                                                    accessCode: accessCode) { progress($0.receivedBytes, $0.declaredBytes) }
+            let client = self.client, lease = self.lease, code = self.accessCode
+            let receipt = try await StudioTransferBackgroundTime.run("Printer file download") {
+                try await client.download(file, to: destination, maximumBytes: maximumBytes, selection: lease,
+                                          accessCode: code) { progress($0.receivedBytes, $0.declaredBytes) }
+            }
             StudioDiag.trace("storage.download", "ok \(file) bytes=\(receipt.byteCount)")
             return receipt.byteCount
         } catch {
@@ -4024,4 +4034,43 @@ struct StudioStoragePrintOptions: Equatable {
                                   forKey: Self.key(device))
     }
     static func title(_ value: Int) -> String { value == 2 ? "Auto" : value == 1 ? "On" : "Off" }
+}
+
+// MARK: - Background time for printer file transfers (LOCAL, PadSlice)
+
+/// A Files page or print-picture transfer gets a little background time when
+/// iPadOS sends PadSlice away. If that time runs out, the transfer is cancelled,
+/// which closes its connection, instead of PadSlice being suspended with the
+/// connection open and the printer left holding the session. (A P2S's transfer
+/// server stopped answering new connections until it was restarted, 21 Dec 2026.)
+/// Uploads have their own background time in StudioLANPrintStore.
+enum StudioTransferBackgroundTime {
+    static func run<T: Sendable>(_ name: String, _ body: @escaping @Sendable () async throws -> T) async throws -> T {
+        let work = Task { try await body() }
+        let token = await StudioTransferBackgroundToken.begin(name) { work.cancel() }
+        defer { Task { @MainActor in token.end() } }
+        return try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+    }
+}
+
+@MainActor final class StudioTransferBackgroundToken {
+    private var id: UIBackgroundTaskIdentifier = .invalid
+
+    static func begin(_ name: String, expired: @escaping @Sendable () -> Void) -> StudioTransferBackgroundToken {
+        let token = StudioTransferBackgroundToken()
+        token.id = UIApplication.shared.beginBackgroundTask(withName: name) {
+            MainActor.assumeIsolated {
+                StudioDiag.trace("ftp", "\(name): background time ran out; stopping the transfer")
+                expired()
+                token.end()
+            }
+        }
+        return token
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
 }

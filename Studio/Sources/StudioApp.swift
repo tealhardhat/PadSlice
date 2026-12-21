@@ -1,5 +1,6 @@
 import SwiftUI
 import Combine
+import PrinterFileTransfer
 
 enum StudioBuildInfo {
     static var label: String {
@@ -552,6 +553,16 @@ extension Notification.Name {
 }
 
 final class StudioAppDelegate: UIResponder, UIApplicationDelegate {
+    /// LOCAL (PadSlice): every printer file-transfer connection (uploads, Files,
+    /// print pictures) is written to the Diagnostics log from launch, so a printer
+    /// whose transfer server stops answering can be traced afterwards.
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        PrinterTransferDiagnostics.setSink { StudioDiag.trace("ftp", $0) }
+        StudioLiveStorageBrowser.installTrace()
+        return true
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         NotificationCenter.default.post(name: .studioPushToken, object: deviceToken.map { String(format: "%02x", $0) }.joined())
     }

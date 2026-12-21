@@ -1,6 +1,7 @@
 import Foundation
 import CameraTrustPolicy
 import CPrinterTransferTransport
+import FTPListingProtocol
 
 public struct PrinterTransferRuntimeReport: Sendable {
     public let libraryVersion: String
@@ -27,5 +28,14 @@ public enum PrinterTransferRuntime {
         do { count = try PrinterTrustResources.validateBundledAnchors() }
         catch { throw TransferFailure(.certificateRejected) }
         return .init(libraryVersion: version, tlsContextCreated: true, sha256KnownVectorPassed: true, pinnedVendorAnchorCount: count)
+    }
+}
+
+/// LOCAL (PadSlice): the file-transfer diagnostics (connection open, secured,
+/// failed, closed; command verbs and reply codes, never arguments or the access
+/// code) also go to this sink, e.g. the app's Diagnostics log.
+public enum PrinterTransferDiagnostics {
+    public static func setSink(_ sink: (@Sendable (String) -> Void)?) {
+        FTPListingProtocol.ftpDiagnosticSink = sink
     }
 }
