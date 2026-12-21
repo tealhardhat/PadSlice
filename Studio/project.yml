@@ -234,6 +234,8 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         UISupportedInterfaceOrientations~iphone:
           - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
     preBuildScripts:
       - name: Validate qualified runtime dependency overlay
         script: 'python3 "$SRCROOT/../scripts/studio-runtime-link.py" validate-build-env'

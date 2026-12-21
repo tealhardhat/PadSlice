@@ -17,9 +17,16 @@ enum StudioPhoneLaunch {
         case printerOnly
     }
 
-    static func kind(idiom: UIUserInterfaceIdiom) -> Kind { idiom == .phone ? .printerOnly : .slicer }
+    /// `phoneSlicer` (LOCAL, PadSlice): Settings › "Slicer on iPhone" runs the iPad's
+    /// slicer app on an iPhone.
+    static func kind(idiom: UIUserInterfaceIdiom, phoneSlicer: Bool = false) -> Kind {
+        idiom == .phone && !phoneSlicer ? .printerOnly : .slicer
+    }
 
-    @MainActor static var current: Kind { kind(idiom: UIDevice.current.userInterfaceIdiom) }
+    /// Read once at launch: the whole app is built for one kind, so the setting
+    /// takes effect the next time PadSlice opens.
+    @MainActor static let current: Kind = kind(idiom: UIDevice.current.userInterfaceIdiom,
+                                               phoneSlicer: StudioPhoneSlicerPreference.resolveAtLaunch())
     @MainActor static var isPhone: Bool { current == .printerOnly }
 
     /// The project model owns the slicer bridge, and the bridge makes the engine on its
@@ -273,5 +280,68 @@ struct StudioPhoneJobStatus: Equatable {
            [.disconnected, .unavailable].contains(companionPhase) { return Self(title: "Offline", source: .unavailable) }
         if hasRetainedReport { return Self(title: "Status out of date", source: .unavailable) }
         return Self(title: "Unknown", source: .unavailable)
+    }
+}
+
+/// LOCAL (PadSlice): Settings › "Slicer on iPhone". Off by default; the iPhone
+/// then keeps its printer-only app. Read at launch only (StudioPhoneLaunch.current).
+enum StudioPhoneSlicerPreference {
+    static let key = "padslice.phoneSlicer"
+    /// Set when the slicer opens on an iPhone, cleared once it has run for 15 s.
+    static let pendingKey = "padslice.phoneSlicer.launchPending"
+    static let fellBackKey = "padslice.phoneSlicer.fellBack"
+    static let survivalSeconds: TimeInterval = 15
+
+    /// The way back if the slicer can't run on this iPhone: when the last slicer
+    /// launch never reached 15 s (it crashed or was closed for memory), open the
+    /// printer app instead and turn the setting off.
+    @MainActor static func resolveAtLaunch(idiom: UIUserInterfaceIdiom = UIDevice.current.userInterfaceIdiom,
+                                           defaults: UserDefaults = .standard) -> Bool {
+        guard idiom == .phone, defaults.bool(forKey: key) else {
+            defaults.removeObject(forKey: pendingKey)
+            return false
+        }
+        if defaults.bool(forKey: pendingKey) {
+            defaults.set(false, forKey: key)
+            defaults.removeObject(forKey: pendingKey)
+            defaults.set(true, forKey: fellBackKey)
+            StudioDiag.trace("phoneSlicer", "last slicer launch didn't reach \(Int(survivalSeconds)) s; opening the printer app and turning the setting off")
+            return false
+        }
+        defaults.set(true, forKey: pendingKey)
+        StudioDiag.trace("phoneSlicer", "opening the slicer on iPhone")
+        DispatchQueue.main.asyncAfter(deadline: .now() + survivalSeconds) {
+            defaults.removeObject(forKey: pendingKey)
+            StudioDiag.trace("phoneSlicer", "slicer launch ran \(Int(survivalSeconds)) s; keeping the setting")
+        }
+        return true
+    }
+}
+
+/// LOCAL (PadSlice): the Settings section, shown on an iPhone in both apps.
+struct StudioPhoneSlicerSection: View {
+    @AppStorage(StudioPhoneSlicerPreference.key) private var phoneSlicer = false
+    @AppStorage(StudioPhoneSlicerPreference.fellBackKey) private var fellBack = false
+
+    var body: some View {
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            Section {
+                Toggle("Slicer on iPhone", isOn: $phoneSlicer)
+                    .accessibilityIdentifier("app.settings.phoneSlicer")
+                    .onChange(of: phoneSlicer) { _, _ in fellBack = false }
+            } header: { StudioFormHeader("Slicing") } footer: {
+                Text(footer).font(.footnote).foregroundStyle(StudioColor.textSecondary)
+            }
+        }
+    }
+
+    private var footer: String {
+        let running = StudioPhoneLaunch.current == .slicer
+        var base = "Runs the iPad's Prepare, Preview and Device screens on this iPhone, and lets it turn sideways. It uses more memory and battery than the printer app."
+        if fellBack, !phoneSlicer {
+            base += " The slicer closed right after opening last time, so PadSlice opened the printer app and turned this off."
+        }
+        guard phoneSlicer != running else { return base }
+        return base + " Close PadSlice in the app switcher and open it again to switch."
     }
 }

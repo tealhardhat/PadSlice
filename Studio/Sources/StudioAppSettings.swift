@@ -218,6 +218,7 @@ struct StudioAppSettings: View {
                 } header: { StudioFormHeader("Printers") }
                 StudioPencilSettingsSection()
                 StudioFilesSettingsSection()
+                StudioPhoneSlicerSection()
                 StudioDiagnosticsSection()
                 Section {
                     Toggle("New Device screen", isOn: $newDeviceScreen)

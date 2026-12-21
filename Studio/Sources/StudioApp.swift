@@ -563,6 +563,13 @@ final class StudioAppDelegate: UIResponder, UIApplicationDelegate {
         return true
     }
 
+    /// LOCAL (PadSlice): the iPhone's printer app stays upright (as before); with
+    /// Settings › Slicer on iPhone its slicer can also turn sideways. The iPad stays landscape.
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return .landscape }
+        return StudioPhoneLaunch.current == .slicer ? .allButUpsideDown : .portrait
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         NotificationCenter.default.post(name: .studioPushToken, object: deviceToken.map { String(format: "%02x", $0) }.joined())
     }
