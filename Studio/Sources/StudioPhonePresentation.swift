@@ -337,7 +337,7 @@ struct StudioPhoneSlicerSection: View {
 
     private var footer: String {
         let running = StudioPhoneLaunch.current == .slicer
-        var base = "Runs the iPad's Prepare, Preview and Device screens on this iPhone, and lets it turn sideways. It uses more memory and battery than the printer app."
+        var base = "Runs the iPad's Prepare, Preview and Device screens on this iPhone, held sideways. It uses more memory and battery than the printer app."
         if fellBack, !phoneSlicer {
             base += " The slicer closed right after opening last time, so PadSlice opened the printer app and turned this off."
         }
