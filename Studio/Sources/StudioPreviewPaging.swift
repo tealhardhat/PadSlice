@@ -33,6 +33,19 @@ extension SlicePreview {
 /// The exact disk path preserves every source row; this is not a display cap.
 /// A missing complete archive fails explicitly rather than reverting to one
 /// oversized resident command or a sampled prefix.
+/// LOCAL (PadSlice): preview chunks go next to the slice folder, not inside it. The
+/// engine records the slice folder's files after slicing and checks them again
+/// before printing, and refuses a folder that gained a subfolder ("Unexpected
+/// retained slice artifact type"), so a sliced plate whose preview needed chunks
+/// couldn't be printed. Slices/ is cleared at every launch, so these go with it.
+enum StudioPreviewChunkLocation {
+    static func destination(forSliceFile file: URL) -> URL {
+        let slice = file.deletingLastPathComponent()
+        return slice.deletingLastPathComponent()
+            .appendingPathComponent(slice.lastPathComponent + ".preview-chunks-" + UUID().uuidString, isDirectory: true)
+    }
+}
+
 enum StudioPreviewPreparation {
     static let maximumResidentSegments = 100_000
     static let maximumResidentMarkers = 50_000
@@ -50,7 +63,7 @@ enum StudioPreviewPreparation {
                 guard artifact.sourceArchive.standardizedFileURL == detail.standardizedFileURL else { throw StudioSliceOutputError.invalidPreview }
                 source = try await StudioPreviewStreamSource.reopen(artifact, heights: loaded.layerHeights, revision: loaded.revision)
             } else {
-                let destination = detail.deletingLastPathComponent().appendingPathComponent("preview-chunks-" + UUID().uuidString, isDirectory: true)
+                let destination = StudioPreviewChunkLocation.destination(forSliceFile: detail)
                 let chunks = try await StudioPreviewChunkPreparation.prepare(archive: detail, heights: loaded.layerHeights,
                     revision: loaded.revision, destination: destination)
                 source = try await StudioPreviewStreamSource.open(chunks)

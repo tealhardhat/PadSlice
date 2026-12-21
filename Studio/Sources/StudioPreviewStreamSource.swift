@@ -311,7 +311,7 @@ actor StudioPreviewStreamSource {
             catch { throw Failure.corruptFile }
         }
         let pinned = try await withTaskCancellationHandler(operation: { try await worker.value }, onCancel: { worker.cancel() })
-        let destination = artifact.directory.deletingLastPathComponent().appendingPathComponent("preview-chunks-" + UUID().uuidString)
+        let destination = StudioPreviewChunkLocation.destination(forSliceFile: artifact.sourceArchive)
         let rebuilt = try await StudioPreviewChunkPreparation.prepare(archive: pinned.url, heights: heights,
             revision: revision, destination: destination)
         guard rebuilt.index.sourceArchiveSHA256 == artifact.sourceSHA256 else { throw Failure.corruptFile }
