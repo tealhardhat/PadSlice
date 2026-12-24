@@ -203,6 +203,14 @@ enum StudioSpoolMatching {
     static func reconcile(_ spools: [StudioSpool], snapshot: StudioPrinterSnapshot, printer: String,
                           names: StudioFilamentNames, now: Date, newReport: Bool = true) -> [StudioSpool] {
         var result = spools
+        // LOCAL (PadSlice): a P1 or A1's one external spool used to be kept as 254 (a left nozzle's
+        // spool); it is 255 now, so a spool placed there before moves with it.
+        if snapshot.hasOneNozzle, snapshot.externalSpools.count == 1,
+           StudioFilamentSlot(external: snapshot.externalSpools[0])?.amsID == 255 {
+            for index in result.indices where result[index].mount?.printerSHA256 == printer && result[index].mount?.amsID == 254 {
+                result[index].mount?.amsID = 255
+            }
+        }
         for reading in readings(snapshot) {
             apply(reading, to: &result, printer: printer, names: names, now: now, newReport: newReport)
         }

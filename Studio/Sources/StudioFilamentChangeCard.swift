@@ -134,7 +134,7 @@ struct StudioFilamentChangeCard: View {
     private var routeText: String {
         let nozzle = nozzleName.lowercased()
         guard let slot = changeSlot else { return nozzleName }
-        var label = slot.displayName(externalCount: snapshot.externalSpools.count == 1 ? 1 : 2)
+        var label = snapshot.slotName(slot)
         if let material = snapshot.tray(for: slot)?.material, !material.isEmpty { label += " " + material }
         switch mode {
         case .loading: return label + " into the " + nozzle

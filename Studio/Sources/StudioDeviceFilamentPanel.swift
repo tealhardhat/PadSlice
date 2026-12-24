@@ -557,7 +557,7 @@ struct StudioDeviceFilamentPanel: View {
         }
         HStack(spacing: StudioSpace.x24) {
             if let slot {
-                Text(slot.displayName()).studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
+                Text(snapshot.slotName(slot)).studioFont(.footnote).foregroundStyle(StudioColor.textSecondary)
                 stageAction("Load", id: "device.filaments.load", reason: reason(snapshot.loadBlock(for: slot))) { request(.load, slot) }
                 stageAction("Unload", id: "device.filaments.unload", reason: reason(snapshot.unloadBlock(for: slot))) { request(.unload, slot) }
                 stageAction("Edit", id: "device.filaments.edit", reason: canEdit ? mutationBlock : "Connect to the printer to edit spools.") {
@@ -997,7 +997,7 @@ struct StudioDeviceFilamentPanel: View {
             .studioDisabledReason(blocked)
         }
         return VStack(alignment: .leading, spacing: 0) {
-            Text(slot.displayName()).font(.system(size: 13, weight: .semibold)).foregroundStyle(StudioColor.textSecondary)
+            Text(snapshot.slotName(slot)).font(.system(size: 13, weight: .semibold)).foregroundStyle(StudioColor.textSecondary)
                 .padding(.horizontal, StudioSpace.x12).frame(height: 32)
             row("Load", "arrow.down.to.line", id: "device.filaments.load", blocked: reason(snapshot.loadBlock(for: slot))) { request(.load, slot) }
             row("Unload", "arrow.up.to.line", id: "device.filaments.unload", blocked: reason(snapshot.unloadBlock(for: slot))) { request(.unload, slot) }
@@ -1274,7 +1274,7 @@ struct StudioDeviceFilamentPanel: View {
             loadRequest = .init(slot: slot, device: device); return
         }
         let nozzle = current.extruderID(for: slot).map { $0 == 1 ? "left" : "right" }
-        let prompt = StudioFilamentConfirmation(kind: kind, slot: slot.displayName(), nozzle: nozzle)
+        let prompt = StudioFilamentConfirmation(kind: kind, slot: current.slotName(slot), nozzle: nozzle, oneNozzle: current.hasOneNozzle)
         confirmation.request(.init(kind: kind, slot: slot, scope: scope, prompt: prompt))
     }
 

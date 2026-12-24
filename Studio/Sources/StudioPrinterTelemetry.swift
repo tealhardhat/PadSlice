@@ -1180,8 +1180,11 @@ struct StudioPrinterTelemetryReducer {
             }
         } else if let entry = report["vt_tray"], entry.object != nil {
             result.externalSpoolsReported = true
+            // LOCAL (PadSlice): vt_tray is the printer's one external spool. P1 and A1 printers call it
+            // 254, which vir_slot uses for a left nozzle's spool; DevFilaSystem::ParseVirtualTrayInfos
+            // makes it the main one whatever ID it came with. The reported ID itself is kept.
             result.externalSpools = [tray(entry, amsID: nil, isExternal: true,
-                namingSource: result.sideNamingSource)].compactMap { $0 }
+                namingSource: result.sideNamingSource)].compactMap { $0 }.map { var one = $0; one.externalPhysicalExtruderID = 0; return one }
         }
         return result
     }

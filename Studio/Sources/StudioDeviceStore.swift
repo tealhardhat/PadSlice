@@ -291,7 +291,8 @@ import PrinterFileTransfer
             .joined(separator: " ")
         let printer = endpoint.map { String($0.serial.suffix(4)) } ?? "?"
         StudioDiag.log("filament.loaded.\(printer)", "tray_now=\(ams?["tray_now"]?.scalarText ?? "-") tray_tar=\(ams?["tray_tar"]?.scalarText ?? "-") " +
-                       "extruders=\(s.extruders.count) [\(raw.isEmpty ? "no device.extruder" : raw)] legacy=\(s.legacySingleNozzle) -> \(concluded)")
+                       "extruders=\(s.extruders.count) [\(raw.isEmpty ? "no device.extruder" : raw)] legacy=\(s.legacySingleNozzle) " +
+                       "ext=[\(s.externalSpools.map { $0.id ?? "-" }.joined(separator: ","))] np=\(s.usesNewProtocol) flag3=\(s.reportedFlags["flag3"] ?? "-") -> \(concluded)")
     }
 
     private func sendPreSkip(_ pending: PreSkip, context: StudioSkipObjectsContext, retry: Bool) {

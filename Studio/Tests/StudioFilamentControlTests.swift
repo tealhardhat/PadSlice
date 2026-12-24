@@ -759,3 +759,58 @@ extension StudioFilamentControlTests {
     }
 
 }
+
+// MARK: LOCAL (PadSlice): the external spool on one-nozzle printers
+
+extension StudioFilamentControlTests {
+    @MainActor
+    private func oneNozzle(_ fields: [String: Any], modern: Bool = false, loaded: Bool = false) throws -> StudioPrinterSnapshot {
+        var report: [String: Any] = ["command": "push_status", "msg": 0, "gcode_state": "IDLE", "nozzle_diameter": "0.4",
+                                     "ams_status": 0, "ams": ["ams": [], "tray_now": loaded ? "254" : "255"]]
+        if modern {
+            for (key, value) in ["cfg": "0", "fun": "0", "aux": "0", "stat": "0"] { report[key] = value }
+            report["device"] = ["extruder": ["state": 1, "info": [["id": 0, "info": loaded ? 2 : 0,
+                "snow": loaded ? 65280 : 65535, "star": 65535, "temp": 25, "hnow": 0]]]]
+        }
+        report.merge(fields) { $1 }
+        var reducer = StudioPrinterTelemetryReducer()
+        return try XCTUnwrap(try reducer.consume(try JSONSerialization.data(withJSONObject: ["print": report])))
+    }
+
+    @MainActor
+    func testExternalSpoolLoadsAndUnloadsOnEveryOneNozzleReport() throws {
+        func spool(_ id: String) -> [String: Any] {
+            ["id": id, "tray_type": "TPU", "tray_info_idx": "GFU99", "tray_color": "000000FF",
+             "nozzle_temp_min": "200", "nozzle_temp_max": "250"]
+        }
+        // (report, new protocol, the ID Bambu Studio puts in the load command)
+        let cases: [(String, [String: Any], Bool, Int)] = [
+            ("P1S / X1 / A1, reported as 254", ["vt_tray": spool("254")], false, 254),
+            ("older firmware, reported as 255", ["vt_tray": spool("255")], false, 254),
+            ("A1, flag3 bit 9 off", ["vt_tray": spool("254"), "flag3": 15], false, 254),
+            ("A1 mini, flag3 bit 9 on", ["vt_tray": spool("254"), "flag3": 8863], false, 255),
+            ("P2S / H2S, vir_slot", ["vir_slot": [spool("255")]], true, 255),
+            ("P2S / H2S, vt_tray 254", ["vt_tray": spool("254")], true, 255),
+            ("new protocol, vir_slot 254", ["vir_slot": [spool("254")]], true, 254)]
+        for (name, fields, modern, target) in cases {
+            let idle = try oneNozzle(fields, modern: modern)
+            let slot = try XCTUnwrap(idle.externalSpools.first.flatMap(StudioFilamentSlot.init(external:)), name)
+            XCTAssertTrue(idle.hasOneNozzle, name)
+            XCTAssertEqual(idle.slotName(slot), "External spool", name)
+            XCTAssertEqual(idle.extruderID(for: slot), 0, name)
+            XCTAssertNotNil(idle.unloadBlock(for: slot), name)
+            guard case .success(let load) = StudioFilamentQuickActions.fields(.load, slot: slot, snapshot: idle) else {
+                XCTFail(name + ": should load"); continue
+            }
+            XCTAssertEqual(load["ams_id"] as? Int, target, name); XCTAssertEqual(load["target"] as? Int, target, name)
+            XCTAssertEqual(load["slot_id"] as? Int, 0, name); XCTAssertEqual(load["tar_temp"] as? Int, 225, name)
+
+            let full = try oneNozzle(fields, modern: modern, loaded: true)
+            XCTAssertEqual(full.loadedSlot(extruderID: 0), slot, name)
+            XCTAssertEqual(full.loadBlock(for: slot), "This slot is already loaded.", name)
+            XCTAssertNil(full.unloadBlock(for: slot), name)
+        }
+        XCTAssertEqual(StudioFilamentConfirmation(kind: .load, slot: "External spool", nozzle: "right", oneNozzle: true).message,
+                       "Load External spool into the nozzle? The printer heats the nozzle, then feeds and purges filament.")
+    }
+}

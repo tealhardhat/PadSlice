@@ -492,6 +492,7 @@ struct StudioView: View {
                           // Several files at once, so an OBJ comes with its MTL (a glTF with its
                           // .bin); opening opens the first model and adds the rest. A part takes one.
                           allowsMultipleSelection: model.volumeFileRequest == nil && !gcodeImport) { result in
+                StudioDiag.trace("import", "file picker returned \((try? result.get().count).map { "\($0) file(s)" } ?? "an error")")
                 // Open G-code… shows the file in Preview; the project stays.
                 if gcodeImport {
                     gcodeImport = false
@@ -2807,6 +2808,7 @@ struct StudioView: View {
             pendingOpenSample = false
             Task { guard await settleSettingsDraft() else { return }; await model.openSample(); if model.error == nil { showsProjectHome = false } }
         } else {
+            StudioDiag.trace("import", "opening the file picker")
             importerOpen = true
         }
     }

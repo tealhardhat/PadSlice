@@ -85,7 +85,7 @@ struct StudioFilamentSlotSheet: View {
     private var side: String { extruderID == 1 ? "left" : "right" }
     /// LOCAL (PadSlice): "the nozzle" on single-nozzle printers, else "the right/left nozzle".
     private var nozzlePhrase: String { "the " + (snapshot.flatMap { s in extruderID.map { s.nozzleName($0) } } ?? side + " nozzle") }
-    private var singleNozzle: Bool { snapshot.map { $0.legacySingleNozzle || $0.extruders.count == 1 } ?? false }
+    private var singleNozzle: Bool { snapshot?.hasOneNozzle ?? false }
     private var hotendPhrase: String { singleNozzle ? "the hotend" : "the \(side) hotend" }
     private var availableChoices: [StudioFilamentChoice]? {
         choices?.filter { !$0.isUserPreset || snapshot?.supportsUserFilamentPresets == true }
@@ -118,7 +118,7 @@ struct StudioFilamentSlotSheet: View {
         return name.flatMap { $0.isEmpty ? nil : $0 } ?? material
     }
     /// "Left spool" / "Right spool" for external spools, as on the tile.
-    private var slotTitle: String { slot.displayName(externalCount: snapshot?.externalSpools.count ?? 2) }
+    private var slotTitle: String { snapshot?.slotName(slot) ?? slot.displayName() }
     private var printingBadge: String? {
         guard let tray, tray.isPresent != false, let snapshot else { return nil }
         let feeding = StudioDevicePresentation.feedingExtruders(snapshot, tray: tray, unitID: slot.isExternal ? nil : String(slot.amsID))
@@ -781,7 +781,7 @@ struct StudioFilamentSlotSheet: View {
         case .clear: return "The printer forgets this slot's type, color and temperatures, and its flow dynamics go back to Default."
         case .save, .flow: return ""
         }
-        return StudioFilamentConfirmation(kind: kind, slot: slotTitle, nozzle: extruderID.map { $0 == 1 ? "left" : "right" }).message
+        return StudioFilamentConfirmation(kind: kind, slot: slotTitle, nozzle: extruderID.map { $0 == 1 ? "left" : "right" }, oneNozzle: singleNozzle).message
     }
 
     private func confirmLabel(_ action: Action) -> String {
@@ -827,7 +827,7 @@ struct StudioFilamentSlotSheet: View {
             Task {
                 let accepted = await perform(.load, expectedScope: scopeForSend, build: {
                     let temperatures = loadTemperatures
-                    return [StudioFilamentCommand.load(slot, currentTemperature: temperatures.current, targetTemperature: temperatures.target)]
+                    return [StudioFilamentCommand.load(snapshot.loadCommandSlot(slot), currentTemperature: temperatures.current, targetTemperature: temperatures.target)]
                 })
                 // The filament-change card on the Device page shows the progress.
                 if accepted > 0 { startHold(Hold(action: .load)); dismiss() }

@@ -5,11 +5,13 @@ struct StudioFilamentConfirmation {
     let kind: Kind
     let slot: String
     let nozzle: String?
+    /// LOCAL (PadSlice): a single-nozzle printer says "the nozzle", not left or right.
+    var oneNozzle = false
     var title: String {
         switch kind { case .load: return "Load filament?"; case .unload: return "Unload filament?"; case .readTag: return "Read the RFID tag?" }
     }
     var message: String {
-        let target = nozzle.map { "the \($0) nozzle" } ?? "the selected nozzle"
+        let target = oneNozzle ? "the nozzle" : nozzle.map { "the \($0) nozzle" } ?? "the selected nozzle"
         switch kind {
         case .load: return "Load \(slot) into \(target)? The printer heats the nozzle, then feeds and purges filament."
         case .unload: return "Unload \(slot) from \(target)? The printer heats the nozzle, cuts the filament and pulls it back."

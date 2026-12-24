@@ -273,6 +273,7 @@ extension StudioPrinterSnapshot {
     /// The extruder a slot feeds (AMS binding; external spools by side).
     func extruderID(for slot: StudioFilamentSlot) -> Int? {
         if legacySingleNozzle { return 0 }
+        if slot.isExternal, hasOneNozzle { return extruders.first?.id ?? 0 }
         if let side = slot.externalExtruderID { return side }
         if hasFilamentTrackSwitch {
             let loaded = [0, 1].filter { loadedSlot(extruderID: $0) == slot && extruderHasFilament($0) }
@@ -297,13 +298,37 @@ extension StudioPrinterSnapshot {
     }
     var legacyLoadedSlot: StudioFilamentSlot? {
         guard legacySingleNozzle, let now = reportTree["ams"]?.object?["tray_now"]?.nonnegativeInteger, now != 255 else { return nil }
-        if now == 254 { return StudioFilamentSlot(amsID: 255, slotID: 0) }
+        if now == 254 { return onlyExternalSlot ?? StudioFilamentSlot(amsID: 255, slotID: 0) }
+        // ExtderSystemParser::ParseV1_0: 0x80...0x87 is an AMS HT unit, not id × 4 + slot.
+        if (128...135).contains(now) { return StudioFilamentSlot(amsID: now, slotID: 0) }
         guard now < 64 else { return nil }
         return StudioFilamentSlot(amsID: now / 4, slotID: now % 4)
     }
+    /// LOCAL (PadSlice): one nozzle (P1, X1, A1, P2S, H2S, A2L), so "left" / "right" mean nothing
+    /// to the owner and every slot feeds that nozzle. A two-nozzle printer whose report lists
+    /// only one extruder is not one (device.extruder.state counts them).
+    var hasOneNozzle: Bool { legacySingleNozzle || (extruders.count == 1 && (physicalExtruderCount ?? 1) <= 1) }
+    /// LOCAL (PadSlice): a one-nozzle printer's only external spool, whichever ID it came with.
+    private var onlyExternalSlot: StudioFilamentSlot? {
+        hasOneNozzle && externalSpools.count == 1 ? StudioFilamentSlot(external: externalSpools[0]) : nil
+    }
+    /// LOCAL (PadSlice): the slot's name on this printer: "External spool" when it has only one
+    /// (numbered like Bambu Studio's 1-Ext / 2-Ext when one nozzle has two), else "Left spool" /
+    /// "Right spool" or the slot address.
+    func slotName(_ slot: StudioFilamentSlot) -> String {
+        if slot.isExternal, hasOneNozzle, externalSpools.count > 1 { return "External spool \(256 - slot.amsID)" }
+        return slot.displayName(externalCount: externalSpools.count == 1 ? 1 : 2)
+    }
+    /// LOCAL (PadSlice): the slot a load command names (StatusPanel::on_ams_load_curr). Older
+    /// firmware (no new protocol, no flag3 bit 9 "ams np") takes the external spool as 254; its
+    /// 255 means unload. Newer firmware takes the spool's own ID.
+    func loadCommandSlot(_ slot: StudioFilamentSlot) -> StudioFilamentSlot {
+        guard slot.isExternal, hasOneNozzle, !usesNewProtocol, flag("flag3", bit: 9, hex: false) != true else { return slot }
+        return StudioFilamentSlot(amsID: 254, slotID: 0)
+    }
     /// "right nozzle", "left nozzle", or "nozzle" on a single-nozzle printer.
     func nozzleName(_ extruder: Int) -> String {
-        legacySingleNozzle || extruders.count == 1 ? "nozzle" : Self.nozzleSide(extruder) + " nozzle"
+        hasOneNozzle ? "nozzle" : Self.nozzleSide(extruder) + " nozzle"
     }
 
     /// The slot an extruder is fed from now (snow), when known.
@@ -311,7 +336,7 @@ extension StudioPrinterSnapshot {
         if legacySingleNozzle { return extruderID == 0 ? legacyLoadedSlot : nil }
         guard let extruder = extruder(extruderID), let current = extruder.currentAMS,
               let ams = Int(current.amsID), let tray = Int(current.trayID), tray != 255 else { return nil }
-        if ams == 255 || ams == 254 { return StudioFilamentSlot(amsID: ams, slotID: 0) }
+        if ams == 255 || ams == 254 { return onlyExternalSlot ?? StudioFilamentSlot(amsID: ams, slotID: 0) }
         return StudioFilamentSlot(amsID: ams, slotID: tray)
     }
 
@@ -346,7 +371,8 @@ extension StudioPrinterSnapshot {
         guard extruderHasFilament(extruder), loadedSlot(extruderID: extruder) == slot else {
             // Say what is loaded instead, so the owner knows which slot to unload.
             if extruderHasFilament(extruder), let other = loadedSlot(extruderID: extruder) {
-                return "\(other.name()) is loaded in the \(nozzleName(extruder)), not this slot. Unload \(other.name()) instead."
+                let name = externalSpools.count == 1 ? slotName(other) : other.name()
+                return "\(name) is loaded in the \(nozzleName(extruder)), not this slot. Unload \(name) instead."
             }
             return "Nothing is loaded from this slot."
         }
@@ -417,7 +443,8 @@ extension StudioPrinterSnapshot {
             // Name the loaded slot: it may not be this one, and its own Unload is the fix.
             let nozzle = nozzleName(extruder)
             if let loaded = loadedSlot(extruderID: extruder) {
-                return "\(loaded.name()) is loaded in the \(nozzle). Unload \(loaded.name()) first, then read this tag."
+                let name = externalSpools.count == 1 ? slotName(loaded) : loaded.name()
+                return "\(name) is loaded in the \(nozzle). Unload \(name) first, then read this tag."
             }
             return "Filament is loaded in the \(nozzle). Unload it from the printer's screen, then read this tag."
         }
@@ -578,11 +605,12 @@ enum StudioFilamentRules {
         var findings = check(type: choice.type, vendor: choice.vendor, name: choice.name, slot: slot)
         let label = choice.name.isEmpty ? choice.type : choice.name
         if let extruder = snapshot.extruderID(for: slot) {
-            let side = extruder == 0 ? "right" : "left"
+            // LOCAL (PadSlice): no "right" on a one-nozzle printer.
+            let side = snapshot.hasOneNozzle ? "" : extruder == 0 ? "right " : "left "
             switch choice.extruderLevel(physicalID: extruder) {
-            case 1: findings.insert(.init(prohibited: true, text: "\(label) is not supported by the \(side) extruder."), at: 0)
-            case 2: findings.append(.init(prohibited: false, text: "'\(label)' may print badly on the \(side) nozzle."))
-            case 3: findings.append(.init(prohibited: false, text: "'\(label)' may print less well on the \(side) nozzle."))
+            case 1: findings.insert(.init(prohibited: true, text: "\(label) is not supported by the \(side)extruder."), at: 0)
+            case 2: findings.append(.init(prohibited: false, text: "'\(label)' may print badly on the \(side)nozzle."))
+            case 3: findings.append(.init(prohibited: false, text: "'\(label)' may print less well on the \(side)nozzle."))
             default: break
             }
             if let nozzle = snapshot.mountedNozzle(extruderID: extruder), nozzle.flowName == "High Flow",
@@ -975,7 +1003,7 @@ enum StudioFilamentQuickActions {
             if let block = snapshot.loadBlock(for: slot, destination: destination) { return .failure(QuickActionBlock(text: block)) }
             if snapshot.hasFilamentTrackSwitch && destination == nil { return .failure(QuickActionBlock(text: "Choose the left or right nozzle first.")) }
             let temperatures = loadTemperatures(slot, snapshot: snapshot, destination: destination)
-            return .success(StudioFilamentCommand.load(slot, currentTemperature: temperatures.current, targetTemperature: temperatures.target, extruderID: destination))
+            return .success(StudioFilamentCommand.load(snapshot.loadCommandSlot(slot), currentTemperature: temperatures.current, targetTemperature: temperatures.target, extruderID: destination))
         case .unload:
             if let block = snapshot.unloadBlock(for: slot) { return .failure(QuickActionBlock(text: block)) }
             return .success(StudioFilamentCommand.unload(slot))
