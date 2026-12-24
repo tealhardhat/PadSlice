@@ -890,6 +890,7 @@ struct StudioPrintSheet: View {
             }
         }
         .onDisappear {
+            fileTransfers.dismissRecent()
             retireReportRefresh()
             controllerRefresh?.cancel()
             controllerRefresh = nil
@@ -1047,7 +1048,7 @@ struct StudioPrintSheet: View {
     private var transferKey: String? { StudioLANPrinter.printerKey(device) }
 
     @ViewBuilder private var fileTransferPanel: some View {
-        if let record = fileTransfers.blockingRecord(forPrinter: transferKey) ?? fileTransfers.latest(forPrinter: transferKey) {
+        if let record = fileTransfers.shownRecord(forPrinter: transferKey) {
             VStack(alignment: .leading, spacing: StudioSpace.x8) {
                 Label(record.state == .completed ? "File saved" : "File transfer", systemImage: "doc.badge.arrow.up")
                     .studioFont(.body, weight: .semibold)
@@ -3017,6 +3018,7 @@ struct StudioPrintSheet: View {
             return StudioPrintHotendChoice.reviewProblem(mapping: submittedMapping, reviewed: submittedReview, current: current)
         }
         sending = true; problem = nil
+        fileTransfers.dismissRecent()
         defer { sending = false }
         let arrays = StudioBridgePrintPlan.mappingArrays(projectFilamentCount: model.selection.filaments.count, used: submittedFilaments)
         let name = String(model.title.unicodeScalars.filter { $0.value >= 32 && $0.value != 127 }.prefix(100))

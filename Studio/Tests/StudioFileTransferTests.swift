@@ -37,6 +37,24 @@ import CryptoKit
         XCTAssertEqual(sender.calls, 1, "Loading history cannot resend a file or create a print command")
     }
 
+    /// LOCAL (PadSlice): a finished "Send file only" is shown until its sheet closes, not on later prints.
+    func testFinishedTransferIsShownOnlyUntilTheSheetClosesButAFailureStays() async throws {
+        let (root, package) = try fixture(), sender = FakeFileSender()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = sender.identity.printerSHA256, subject = store(root)
+        try await subject.send(package: package, title: "Skip test", using: sender)
+        XCTAssertEqual(subject.shownRecord(forPrinter: key)?.state, .completed)
+        subject.dismissRecent()
+        XCTAssertNil(subject.shownRecord(forPrinter: key))
+        XCTAssertNotNil(subject.latest(forPrinter: key), "The record itself is kept")
+        XCTAssertNil(store(root).shownRecord(forPrinter: key), "Nor after a relaunch")
+
+        let failing = FakeFileSender(); failing.fail = true
+        try await subject.send(package: package, title: "Job", using: failing)
+        subject.dismissRecent()
+        XCTAssertEqual(subject.shownRecord(forPrinter: failing.identity.printerSHA256)?.state, .uncertain, "Still needs a check")
+    }
+
     func testLostReplyAndMismatchedReceiptStayUncertainUntilExplicitCheck() async throws {
         for wrongReceipt in [false, true] {
             let (root, package) = try fixture(), sender = FakeFileSender()

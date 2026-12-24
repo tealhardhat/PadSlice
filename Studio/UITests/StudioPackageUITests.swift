@@ -329,7 +329,9 @@ import XCTest
         XCTAssertTrue(app.buttons["print.sheet.send"].exists, "The upload never becomes a print job")
         capture("file-only-completed")
         app.buttons["print.sheet.close"].tap(); app.buttons["print.plate"].tap()
-        XCTAssertTrue(app.staticTexts["File saved"].waitForExistence(timeout: 20))
+        // LOCAL (PadSlice): a finished transfer is not shown again once its sheet closed.
+        waitEnabled(send, timeout: 180)
+        XCTAssertFalse(app.staticTexts["File saved"].exists)
         #endif
     }
 

@@ -200,6 +200,19 @@ extension StudioFileSending {
         guard let key else { return latest }
         return records.last { $0.printerSHA256 == key }
     }
+    /// LOCAL (PadSlice): the finished transfer still worth showing: the one just made here. Kept in
+    /// memory only, so an old "File saved" is not shown on every later print.
+    @Published private(set) var recentID: UUID?
+    /// LOCAL (PadSlice): what the print sheet shows for this printer: a transfer running or needing
+    /// a check, else its latest one if that failed or was just made. A settled older one is history.
+    func shownRecord(forPrinter key: String?) -> StudioFileTransferRecord? {
+        if let blocking = blockingRecord(forPrinter: key) { return blocking }
+        guard let record = latest(forPrinter: key) else { return nil }
+        return record.state == .failed || record.id == recentID ? record : nil
+    }
+    /// LOCAL (PadSlice): the sheet closed or a print is starting. A running transfer stays recent,
+    /// so its result is still shown when the sheet opens again.
+    func dismissRecent() { if recentID != activeID { recentID = nil } }
     /// A transfer that still blocks (any printer).
     func stillBlocks(_ id: UUID) -> Bool { records.first { $0.id == id }?.blocks == true }
     var isSending: Bool { activeID != nil }
@@ -237,7 +250,7 @@ extension StudioFileSending {
             archiveSHA256: package.archiveSHA256, byteCount: size, state: .uploading, printerScope: identity.printerScope)
         records.append(record)
         do { try persist() } catch { records.removeLast(); issue = StudioFileTransferError.history.localizedDescription; throw error }
-        activeID = id; sentBytes = 0; progressAt = nil; self.sender = sender
+        activeID = id; recentID = id; sentBytes = 0; progressAt = nil; self.sender = sender
         activity.began(id)
         let backgroundID = background.begin("Sending file") { [weak self] in self?.cancel() }
         defer {
@@ -305,7 +318,7 @@ extension StudioFileSending {
             else { return false }
             return current === target && refreshed == identity && current.remotePrintAPI === api
         }
-        checkingID = record.id
+        checkingID = record.id; recentID = record.id
         defer { checkingID = nil }
         do {
             let result: StudioRemoteStorageOperation?
